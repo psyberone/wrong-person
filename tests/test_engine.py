@@ -1587,6 +1587,21 @@ class RiddleRecords(unittest.TestCase):
                 table = self.load({"Homer": [line], "Bart": ["the boy with the slingshot"]})
                 self.assertEqual(table["Homer"][0].keep_off, kept, category)
 
+    def test_a_character_whose_letter_status_changed_since_unicode_3_2_is_read_by_3_2(self):
+        # every code point assigned in Unicode 3.2 and in this Python that is a letter in one and not the other:
+        # what it does after a name is what Unicode 3.2 says, so the same table keeps the same names off on each Python
+        old, names = unicodedata.ucd_3_2_0, {"bart": "Bart"}
+        changed = [chr(point) for point in range(0x110000)
+                   if old.category(chr(point)) != "Cn" and unicodedata.category(chr(point)) != "Cn"
+                   and (old.category(chr(point))[0] == "L") != (unicodedata.category(chr(point))[0] == "L")
+                   and wording._plain(chr(point)) == chr(point)]
+        self.assertIn("\u02c8", changed)       # a modifier letter now, a modifier symbol in 3.2: it ends the word
+        for char in changed:
+            kept = () if old.category(char)[0] == "L" else ("Bart",)
+            self.assertEqual(wording._record(f"Bart{char} Simpson's father", names).keep_off, kept, ascii(char))
+        table = self.load({"Homer": ["Bart\u02c8 Simpson's father"], "Bart": ["the boy with the slingshot"]})
+        self.assertEqual(table["Homer"][0].keep_off, ("Bart",))
+
     def test_a_word_in_small_letters_keeps_no_one_off(self):
         table = self.load({"Bob": ["the jack of all trades", "the man who knows jack"], "Jack": ["the lad with the beanstalk"]})
         self.assertEqual([riddle.keep_off for riddle in table["Bob"]], [(), ()])

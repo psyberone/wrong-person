@@ -1205,4 +1205,8 @@ FAULTS = [
     ("E307 [u9r] a titlecase letter ends a word, so a name with one after it is read as printed",
      RR + "test_every_category_of_character_after_a_name_is_read_as_a_letter_or_not",
      [(W, 'category(char)[0] == "L" else', 'category(char) in ("Lu", "Ll", "Lm", "Lo") else')]),
+    ("E308 [u9r] a word's letters are read by this Python's tables, apart from what Unicode 3.2 does not hold",
+     RR + "test_a_character_whose_letter_status_changed_since_unicode_3_2_is_read_by_3_2",
+     [(W, 'char if unicodedata.ucd_3_2_0.category(char)[0] == "L" else',
+       'char if char.isalpha() and unicodedata.ucd_3_2_0.category(char) != "Cn" else')]),
 ]
