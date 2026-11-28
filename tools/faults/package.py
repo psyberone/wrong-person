@@ -1191,4 +1191,18 @@ FAULTS = [
      RR + "test_a_field_written_twice_in_a_riddle_is_refused",
      [(W, 'quoted = repr(line if isinstance(line, str) and line.strip() else entry)',
        'quoted = str(line if isinstance(line, str) and line.strip() else entry)')]),
+    ("E304 [u9r] fields written twice are looked for under the last name only",
+     RR + "test_a_field_written_twice_in_a_riddle_is_refused",
+     [(W, 'for name, lines in table.items():       # a dict', 'for name, lines in list(table.items())[-1:]:       # a dict')]),
+    ("E305 [u9r] the look for fields written twice is moved out of the loop over the names, so only the last is read",
+     RR + "test_a_field_written_twice_in_a_riddle_is_refused",
+     [(W, 'for name, lines in table.items():       # a dict in memory has no repeats, so check_riddles cannot see them\n',
+       'for name, lines in table.items():       # a dict in memory has no repeats, so check_riddles cannot see them\n'
+       '            pass\n        if table:\n')]),
+    ("E306 [u9r] a mark counts as a letter, so a printed name with a mark after it is missed",
+     RR + "test_every_category_of_character_after_a_name_is_read_as_a_letter_or_not",
+     [(W, 'category(char)[0] == "L" else', 'category(char)[0] in "LM" else')]),
+    ("E307 [u9r] a titlecase letter ends a word, so a name with one after it is read as printed",
+     RR + "test_every_category_of_character_after_a_name_is_read_as_a_letter_or_not",
+     [(W, 'category(char)[0] == "L" else', 'category(char) in ("Lu", "Ll", "Lm", "Lo") else')]),
 ]

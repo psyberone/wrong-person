@@ -1461,9 +1461,11 @@ class RiddleRecords(unittest.TestCase):
         # with no riddle to quote, the object is quoted, as in the other messages; it comes after what the check finds
         self.assertEqual(self.refusal('{"Tom": [{"riddle": 5, "victim": true, "victim": false}]}'),
                          "mine.json: Tom: 5 is not a riddle; Tom: {'riddle': 5, 'victim': False} has 'victim' more than once")
-        # a repeat is found under any name, not only the first
-        self.assertEqual(self.refusal('{"Ann": ["the dog"], "Tom": [{"riddle": %s, "victim": false, "victim": true}]}' % cat),
-                         f"mine.json: Tom: {self.CAT!r} has 'victim' more than once")
+        # a repeat is found under any name: the last of two, the first of two, and the middle one of three only
+        twice = '{"riddle": %s, "victim": false, "victim": true}' % cat
+        for text in ('{"Ann": ["the dog"], "Tom": [%s]}', '{"Tom": [%s], "Ann": ["the dog"]}',
+                     '{"Ann": ["the dog"], "Tom": [%s], "Bob": ["the builder"]}'):
+            self.assertEqual(self.refusal(text % twice), f"mine.json: Tom: {self.CAT!r} has 'victim' more than once", text)
         # a name that holds no list is refused by the check, naming the file, and not looked into for repeats
         self.assertEqual(self.refusal('{"Ann": 5, "Tom": [{"riddle": %s}]}' % cat), "mine.json: Ann needs a list with at least one riddle")
         # what the message quotes is escaped: written in the file as \u escapes, a line break, an escape, a line a
@@ -1557,6 +1559,33 @@ class RiddleRecords(unittest.TestCase):
         # a capital with its accent on starts a printed name, and one in small letters does not
         table = self.load({"Tom": ["\u00c9mile's twin", "the twin of \u00e9mile"], "\u00c9mile": ["the boy in the book"]})
         self.assertEqual([riddle.keep_off for riddle in table["Tom"]], [("\u00c9mile",), ()])
+
+    # One character of each general category in Unicode 3.2, chosen by that category: a letter of any kind is part
+    # of a word, so a name with one after it is not printed; anything else ends the word. U+0221 is unassigned in 3.2.
+    EACH_CATEGORY = {"Lu": "\u00c6", "Ll": "\u00b5", "Lt": "\u01c5", "Lm": "\u02b0", "Lo": "\u01bb",
+                     "Mn": "\u07a6", "Mc": "\u0903", "Me": "\u0488", "Nd": "\u0660", "Nl": "\u16ee", "No": "\u00b2",
+                     "Pc": "\u203f", "Pd": "\u058a", "Ps": "\u0f3a", "Pe": "\u0f3b", "Pi": "\u00ab", "Pf": "\u00bb",
+                     "Po": "\u00a1", "Sm": "\u00ac", "Sc": "\u00a2", "Sk": "\u00a8", "So": "\u00a6", "Zs": "\u00a0",
+                     "Zl": "\u2028", "Zp": "\u2029", "Cc": "\u0080", "Cf": "\u06dd", "Cs": "\ud800", "Co": "\ue000",
+                     "Cn": "\u0221"}
+
+    def test_every_category_of_character_after_a_name_is_read_as_a_letter_or_not(self):
+        old = unicodedata.ucd_3_2_0
+        self.assertEqual(len(self.EACH_CATEGORY), 30)
+        names = {"bart": "Bart"}
+        for category, char in self.EACH_CATEGORY.items():
+            # each sample is of its category, stays itself when made plain, and so reaches the word split as it is
+            self.assertEqual(old.category(char), category, ascii(char))
+            self.assertEqual(wording._plain(char), char, ascii(char))
+            line = f"Bart{char} Simpson's father"
+            kept = () if category[0] == "L" else ("Bart",)
+            # a riddle the check refuses, for a character that cannot go on a page, is read by _record alone
+            refused = category in ("Zl", "Zp", "Cc", "Cf", "Cs", "Co")
+            self.assertEqual(bool(wording.check_riddles({"Homer": [line]})), refused, category)
+            self.assertEqual(wording._record(line, names).keep_off, kept, category)
+            if not refused:
+                table = self.load({"Homer": [line], "Bart": ["the boy with the slingshot"]})
+                self.assertEqual(table["Homer"][0].keep_off, kept, category)
 
     def test_a_word_in_small_letters_keeps_no_one_off(self):
         table = self.load({"Bob": ["the jack of all trades", "the man who knows jack"], "Jack": ["the lad with the beanstalk"]})
