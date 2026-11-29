@@ -75,7 +75,8 @@ module, or one of a few plain words that the test holds.
 It needs nothing outside Python's standard library. It prints nothing, writes no
 file and uses no network. `src/wrong_person/__init__.py` holds nothing but a line
 about the package; the rest is `src/wrong_person/engine.py`,
-`src/wrong_person/wording.py` and the riddle table.
+`src/wrong_person/wording.py`, `src/wrong_person/builder.py`, the riddle table
+and the name pool.
 
 Comes in, from the program that calls it:
 
@@ -91,6 +92,8 @@ Comes in, from the program that calls it:
   `wording.load_riddles`, which gives each riddle back as a record, a
   `wording.Riddle`;
 - a riddle table already in memory, as the file holds it: `wording.check_riddles`;
+- a name pool file, either the one shipped in `src/wrong_person/names.json` or one
+  the caller names, read by the board builder in `src/wrong_person/builder.py`;
 - a code for a place or a group of places: `wording.counts_for` and
   `wording.riddles_for`, which refuse a wrong code with a `ValueError`
   ([#15](https://github.com/psyberone/wrong-person/issues/15));

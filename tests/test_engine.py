@@ -14,6 +14,7 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
+from wrong_person import builder
 from wrong_person import engine as e
 from wrong_person import wording
 
@@ -1761,6 +1762,8 @@ WAYS_IN = [
     ("arrest", wording.arrest, [(RIDDLE, "text or nothing", "a riddle is one piece of text", "value")]),
     ("name_problem", wording.name_problem, [("Zoe", "text", "a name must be text", "type")]),
     ("fold", wording.fold, [("Zo\u00eb", "text", "text to fold must be text", "type")]),
+    ("load_names", builder.load_names, [(None, "text or nothing", "a name pool's path must be text or a path", "type")]),
+    ("near_twins", builder.near_twins, [("Ann", "text", "names must be text", "type"), ("Anna", "text", "names must be text", "type")]),
 ]
 # Public, and taking what they are given as the ways in made it: they check little (REVIEW.md).
 HELPERS = {"matches", "holds", "letters", "Board.index", "Board.cells"}
@@ -1768,7 +1771,7 @@ HELPERS = {"matches", "holds", "letters", "Board.index", "Board.cells"}
 RECORDS = {"Audit", "Riddle"}
 # A riddle table in memory has its problems listed, not raised (REVIEW.md): test_a_table_of_the_wrong_kind_is_listed_not_raised.
 LISTED = {"check_riddles"}
-MODULES = (e, wording)
+MODULES = (e, wording, builder)
 
 
 def public_callables(module):
@@ -1828,6 +1831,7 @@ class WrongKinds(unittest.TestCase):
                                                "rule_space", "survivors"})
         self.assertEqual(public_callables(wording), {"Riddle", "arrest", "check_riddles", "counts_for", "letters", "load_riddles",
                                                      "riddles_for", "sentence", "name_problem", "fold"})
+        self.assertEqual(public_callables(builder), {"load_names", "near_twins"})
 
     def test_a_board_refuses_text_as_its_names(self):
         for names in ("Ab", b"Ab", bytearray(b"Ab")):

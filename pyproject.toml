@@ -20,7 +20,7 @@ package-dir = { "" = "src" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-wrong_person = ["riddles.json"]
+wrong_person = ["riddles.json", "names.json"]
 
 [tool.coverage.run]
 branch = true
