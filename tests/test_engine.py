@@ -1759,6 +1759,8 @@ WAYS_IN = [
     ("sentence", wording.sentence, [(e.Rule("line", "is", "Michael"), "none of these", "rule must be an engine.Rule", "type"),
                                     (RIDDLE, "text or nothing", "a riddle is one piece of text", "value")]),
     ("arrest", wording.arrest, [(RIDDLE, "text or nothing", "a riddle is one piece of text", "value")]),
+    ("name_problem", wording.name_problem, [("Zoe", "text", "a name must be text", "type")]),
+    ("fold", wording.fold, [("Zo\u00eb", "text", "text to fold must be text", "type")]),
 ]
 # Public, and taking what they are given as the ways in made it: they check little (REVIEW.md).
 HELPERS = {"matches", "holds", "letters", "Board.index", "Board.cells"}
@@ -1825,7 +1827,7 @@ class WrongKinds(unittest.TestCase):
                                                "audit", "case_from_json", "case_to_json", "decoys", "holds", "matches",
                                                "rule_space", "survivors"})
         self.assertEqual(public_callables(wording), {"Riddle", "arrest", "check_riddles", "counts_for", "letters", "load_riddles",
-                                                     "riddles_for", "sentence"})
+                                                     "riddles_for", "sentence", "name_problem", "fold"})
 
     def test_a_board_refuses_text_as_its_names(self):
         for names in ("Ab", b"Ab", bytearray(b"Ab")):

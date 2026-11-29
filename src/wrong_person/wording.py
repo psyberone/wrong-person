@@ -276,6 +276,36 @@ def _words(text):
     return "".join(char if unicodedata.ucd_3_2_0.category(char)[0] == "L" else " " for char in text).split()
 
 
+def name_problem(name):
+    """What the name breaks of the name rule, as the words that follow it in a message, or None.
+
+    The rule: one word of at most 9 letters, A to Z with or without accents, starting with
+    a capital and not all capitals. The words are _NAME_RULE and, where it can be told,
+    the first character that is not a letter A to Z, or the mark the name starts with.
+    A name that is not text is refused with a ValueError.
+    """
+    if not isinstance(name, str):
+        raise ValueError(f"a name must be text, got {_kind(name)}")
+    plain = _plain(name)
+    if not (plain.isascii() and plain.isalpha() and len(plain) <= 9
+            and name[0].isupper() and not plain.isupper()):
+        odd = next((char for char in name
+                    if not all(part.isascii() and part.isalpha() for part in _plain(char))), None)
+        why = "" if odd is None else f": {odd!r} (U+{ord(odd):04X}) is not a letter A to Z"
+        if name and not _plain(name[0]):    # a mark first draws on the quote before the name: give its code
+            why = f": it starts with an accent or other mark, U+{ord(name[0]):04X}, before any letter"
+        return _NAME_RULE + why
+    return None
+
+
+def fold(text):
+    """The text with its accents taken off, as the name rule reads it: Zo\u00eb comes back
+    as Zoe. Anything but text is refused with a ValueError. _plain says which marks come off."""
+    if not isinstance(text, str):
+        raise ValueError(f"text to fold must be text, got {_kind(text)}")
+    return _plain(text)
+
+
 def check_riddles(table):
     """What a machine can check in a riddle table -> a list of problems, empty when clean.
 
@@ -292,26 +322,12 @@ def check_riddles(table):
     if not isinstance(table, dict):
         return [f"the riddle table must map names to lists of riddles, not {_kind(table)}"]
     problems, seen, plain_names = [], {}, {}
-
-    def broken(name, plain):
-        """What the name breaks of the name rule, as the words that follow it, or None.
-        `plain` is the name with its accents taken off."""
-        if not (plain.isascii() and plain.isalpha() and len(plain) <= 9
-                and name[0].isupper() and not plain.isupper()):
-            odd = next((char for char in name
-                        if not all(part.isascii() and part.isalpha() for part in _plain(char))), None)
-            why = "" if odd is None else f": {odd!r} (U+{ord(odd):04X}) is not a letter A to Z"
-            if name and not _plain(name[0]):    # a mark first draws on the quote before the name: give its code
-                why = f": it starts with an accent or other mark, U+{ord(name[0]):04X}, before any letter"
-            return _NAME_RULE + why
-        return None
-
     for name, lines in table.items():
         if not isinstance(name, str):
             problems.append(f"names in the table must be text, not {_kind(name)}")
             continue
         plain = _plain(name)
-        rule = broken(name, plain)
+        rule = name_problem(name)
         if rule is not None:
             problems.append(f"{name!r} {rule}")
         if plain.lower() in plain_names:
@@ -330,7 +346,7 @@ def check_riddles(table):
                 line = None
             if isinstance(entry, dict):     # with no riddle to quote, the whole object is quoted
                 quoted = repr(entry if line is None else line)
-                problems += [f"{name}: {quoted}{problem}" for problem in _field_problems(entry, name, broken)]
+                problems += [f"{name}: {quoted}{problem}" for problem in _field_problems(entry, name)]
             if line is None:
                 continue
             key = " ".join(line.lower().split())
@@ -402,13 +418,12 @@ def _code_problem(code):
     return None
 
 
-def _field_problems(entry, owner, broken):
+def _field_problems(entry, owner):
     """What is wrong with the fields of a riddle written as an object, other than its text.
 
     Each problem is given as the words that follow the riddle in its message: a field not
     in FIELDS, in the object's own order, then each field in the order FIELDS gives.
-    `owner` is the name the riddle is under. `broken(name, plain)` says what a name
-    breaks of the name rule, or None.
+    `owner` is the name the riddle is under.
     """
     problems = [f" has {field!r}, which is not a field of a riddle" for field in entry if field not in FIELDS]
     if "places" in entry:
@@ -437,7 +452,7 @@ def _field_problems(entry, owner, broken):
                     problems.append(f": keep_off holds {kept!r}, which {_NAME_RULE}")
                     continue
                 plain = _plain(kept)
-                rule = broken(kept, plain)
+                rule = name_problem(kept)
                 if rule is not None:
                     problems.append(f": keep_off holds {kept!r}, which {rule}")
                 if plain.lower() == own:
