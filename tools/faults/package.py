@@ -195,7 +195,12 @@ carry the tag `u11` for the work unit. The AI coding assistant planted them
 against its own change: one or more for each case its tests hold. E612 and on,
 tag `u11r`, came from the first review of that unit; the AI coding assistant
 planted them against its own fixes, one or more for each new test case: a test
-module that reads the riddle table when it is imported.
+module that reads the riddle table when it is imported, the kind named in a
+refusal, each check of the proof (every scope, place and letter case, and what
+the board builder keeps to about riddles), the ends of the clue count and of the
+riddle quota, a board whose draw falls short, and the sweep of seeds, whole in
+an ordinary run and cut while mutmut runs. Written again for those changes:
+E575, E576, E587 to E594 and E596.
 """
 
 E, W, R, J, T = ("src/wrong_person/engine.py", "src/wrong_person/wording.py", "README.md",
