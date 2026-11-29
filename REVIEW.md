@@ -96,6 +96,12 @@ Comes in, from the program that calls it:
 - a riddle table, a seed and the choices for a chapter (its shape, place and
   level, names to include or exclude, the killer or the killer's initial, how many
   more people are named by riddle, and a name pool): `builder.build_board`;
+- a riddle table, a seed, how many clues a case holds and how many of them are
+  about a person named by riddle, and the same choices for its board but how many
+  more people are named by riddle: `clues.make_case`, in the clue selection,
+  `src/wrong_person/clues.py`; a board and the people a clue may name:
+  `clues.candidates`; and a case made by any means, to be proved: `clues.prove`,
+  which takes a `clues.Case`;
 - a name to hold to the name rule, and text to take the accents off:
   `wording.name_problem` and `wording.fold`; and two names to compare:
   `builder.near_twins`;
@@ -144,6 +150,15 @@ Goes out, to the program that calls it:
   the same names in the same order and the same shape are equal, and so two
   chapters built alike are equal. The same seed and choices give the same chapter
   on every supported Python;
+- a case as a record, a `clues.Case`, from `clues.make_case`: its board, its
+  clues in the order they print with the note last, its killer, its victim, the
+  person arrested, the riddle for each of them a clue or the page names, and its
+  seed. Like a chapter, it cannot be changed, and the same seed and choices give the
+  same case on every supported Python. `clues.make_case` hands over only a case
+  that `clues.prove` has passed in the same call, and `clues.prove` hands back the
+  case it was given, or refuses it with a `ValueError` that says what failed;
+- the rules a clue may be, from `clues.candidates`, on the letter sets in
+  `clues.LETTER_SETS`: A to Z, then the crime words in `clues.CRIME_WORDS`;
 - a name pool as a tuple of names without accents, from `builder.load_names`;
 - riddles as records that cannot be changed, from `wording.load_riddles` and
   `wording.riddles_for`, and whether a riddle counts for a code, from

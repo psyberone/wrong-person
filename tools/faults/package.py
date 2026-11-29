@@ -1915,7 +1915,8 @@ FAULTS = [
      [(C, "def _masks(board, rules):\n", "def spare(given):\n    return given\n\n\ndef _masks(board, rules):\n")]),
     ("E516 [u11] the review page does not name the clues' file",
      RVF + "test_every_file_that_takes_data_in_or_out_is_named",
-     [(RW, "`src/wrong_person/clues.py`, the riddle table", "the clues, the riddle table")]),
+     [(RW, "`src/wrong_person/clues.py`, the riddle table", "the clues, the riddle table"),
+      (RW, "in the clue selection,\n  `src/wrong_person/clues.py`; a board", "in the clue selection; a board")]),
     # ---- work unit 11: the walk
     ("E517 [u11] the last clue may leave more than the killer and the arrested person",
      WL + "test_a_walk_that_cannot_finish_says_none",
@@ -2209,4 +2210,12 @@ FAULTS = [
     ("E609 [u11] the survivors of one match and letters are shared across scopes",
      CV + "test_a_mask_says_what_the_engine_says",
      [(C, "        place = (rule.scope,) + key\n", "        place = key\n")]),
+    # ---- work unit 11: the review page
+    ("E610 [u11] the review page does not name the crime words",
+     RVF + "test_every_function_the_page_names_is_in_the_package",
+     [(RW, "then the crime words in `clues.CRIME_WORDS`;", "then the crime words;")]),
+    ("E611 [u11] the review page names a clue function the package lacks",
+     RVF + "test_every_function_the_page_names_is_in_the_package",
+     [(RW, "`clues.candidates`; and a case made by any means, to be proved: `clues.prove`,",
+          "`clues.candidates`; and a case made by any means, to be proved: `clues.proof`,")]),
 ]
