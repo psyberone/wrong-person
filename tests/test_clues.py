@@ -374,8 +374,11 @@ class Proof(unittest.TestCase):
         for seed in (-1, True, "0"):
             got = seed if type(seed) is int else type(seed).__name__
             self.refused(changed(seed=seed), f"the seed must be a whole number 0 or more, got {got}")
-        for riddles in ([("Amber", AMBER)], (("Amber", "the light"),), (("Amber",),), ((5, AMBER),), (["Amber", AMBER],)):
-            self.refused(changed(riddles=riddles), "the riddles must be a tuple of (name, wording.Riddle) pairs")
+        # the message names the kind that came: the whole's, or the first wrong pair's, or the wrong part's of it
+        for riddles, got in (([("Amber", AMBER)], "list"), (None, "NoneType"), ((("Amber", AMBER), ["Holly", HOLLY]), "list in it"),
+                             ((("Amber",),), "a tuple of 1 in it"), ((("Amber", AMBER, AMBER),), "a tuple of 3 in it"),
+                             (((5, AMBER),), "int as a name in it"), ((("Amber", "the light"),), "str as a riddle in it")):
+            self.refused(changed(riddles=riddles), f"the riddles must be a tuple of (name, wording.Riddle) pairs, got {got}")
 
 
 def digest(case):
@@ -494,9 +497,10 @@ class MakeCase(unittest.TestCase):
         for quota in ((0, 1), (2, 1), (1, 5)):
             self.refused(f"riddles must be a pair of whole numbers with 0 < low <= high <= 4 (one less than the clues), "
                          f"got {quota}", shipped_table(), 1, riddles=quota)
-        for quota in ([1, 2], (1,), (1, 2, 3), (1, "2"), (True, 1), None):
-            self.refused(f"riddles must be a pair of whole numbers, low and high, got {type(quota).__name__}",
-                         shipped_table(), 1, riddles=quota)
+        # the message names the kind that came: the whole's, or the wrong end's
+        for quota, got in (([1, 2], "list"), (None, "NoneType"), ((1,), "a tuple of 1"), ((1, 2, 3), "a tuple of 3"),
+                           ((1, "2"), "str in it"), ((True, 1), "bool in it"), ((1, 2.0), "float in it")):
+            self.refused(f"riddles must be a pair of whole numbers, low and high, got {got}", shipped_table(), 1, riddles=quota)
         # a board option is refused as build_board refuses it, in its own words
         for option in ({"shape": (1, 1, 1, 2)}, {"place": "Mars"}, {"level": "tricky"}, {"killer": 5}):
             with self.assertRaises(ValueError) as built:

@@ -231,10 +231,20 @@ def prove(case):
             raise ValueError(f"rule {number} is needed only to strike the victim, whom a solver strikes for free")
 
     riddles = case.riddles
-    if not isinstance(riddles, tuple) or not all(
-            isinstance(pair, tuple) and len(pair) == 2 and isinstance(pair[0], str)
-            and isinstance(pair[1], wording.Riddle) for pair in riddles):
-        raise ValueError("the riddles must be a tuple of (name, wording.Riddle) pairs")
+    if not isinstance(riddles, tuple):
+        raise ValueError(f"the riddles must be a tuple of (name, wording.Riddle) pairs, got {_kind(riddles)}")
+    for pair in riddles:
+        if not isinstance(pair, tuple):
+            got = f"{_kind(pair)} in it"
+        elif len(pair) != 2:
+            got = f"a tuple of {len(pair)} in it"
+        elif not isinstance(pair[0], str):
+            got = f"{_kind(pair[0])} as a name in it"
+        elif not isinstance(pair[1], wording.Riddle):
+            got = f"{_kind(pair[1])} as a riddle in it"
+        else:
+            continue
+        raise ValueError(f"the riddles must be a tuple of (name, wording.Riddle) pairs, got {got}")
     given = {name.upper(): riddle for name, riddle in riddles}
     wanted = [board.names[victim], board.names[decoy]]
     for number, rule in enumerate(told, 1):
@@ -261,8 +271,14 @@ def prove(case):
 
 def _quota(riddles, clues):
     """The riddle clues asked for, (low, high), or a ValueError naming `riddles`."""
-    if not (isinstance(riddles, tuple) and len(riddles) == 2 and all(type(end) is int for end in riddles)):
-        raise ValueError(f"riddles must be a pair of whole numbers, low and high, got {_kind(riddles)}")
+    if not isinstance(riddles, tuple):
+        got = _kind(riddles)
+    elif len(riddles) != 2:
+        got = f"a tuple of {len(riddles)}"
+    else:
+        got = next((f"{_kind(end)} in it" for end in riddles if type(end) is not int), None)
+    if got is not None:
+        raise ValueError(f"riddles must be a pair of whole numbers, low and high, got {got}")
     low, high = riddles
     if not 0 < low <= high <= clues - 1:
         raise ValueError(f"riddles must be a pair of whole numbers with 0 < low <= high <= {clues - 1} (one less than "
