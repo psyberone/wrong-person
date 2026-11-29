@@ -1758,7 +1758,10 @@ WAYS_IN = [
                           (1, "whole number", "killer must be a whole number", "type")]),
     ("case_to_json", e.case_to_json, [(BOARD, "none of these", "board must be an engine.Board", "type"),
                                       (CASE, "rules", "rules must be", "type")]),
-    ("case_from_json", e.case_from_json, [(e.case_to_json(BOARD, CASE), "text or bytes", "a saved case must be text", "type")]),
+    # A saved case written out here, so that nothing in the package is called while this file is imported
+    ("case_from_json", e.case_from_json, [(json.dumps({"shape": list(SHAPE), "names": NAMES, "rules": [
+        ["page", "begins", "L", False], ["next_to", "contains", "A", True], ["name", "begins", "A", False],
+        ["near", "begins", "HELP", True], ["name", "is", "Michael", False]]}), "text or bytes", "a saved case must be text", "type")]),
     # A path may be text or a path; None reads the shipped table.
     ("load_riddles", wording.load_riddles, [(None, "text or nothing", "a riddle table's path must be text or a path", "type")]),
     # A code that is not text is quoted, as test_a_wrong_code_is_refused pins it.
@@ -1792,12 +1795,14 @@ WAYS_IN = [
     ("prove", clues.prove, [(clues.Case(BOARD, tuple(CASE), "Maxwell", "Ruth", "Michael",
                                         (("Ruth", wording.Riddle("the gleaner in the fields")), ("Michael", wording.Riddle(RIDDLE))), 0),
                              "none of these", "case must be a clues.Case", "type")]),
-    # Each keyword of make_case in turn, on a small board so the good call is quick. A board option is refused as
-    # build_board refuses it.
+    # Each keyword of make_case in turn, on a small board so the good call is quick, with a riddle table made here, so that
+    # no file is read while this file is imported. A board option is refused as build_board refuses it.
     ("make_case", lambda table, seed, count, riddles, shape, place, level, include, exclude, killer, killer_initial, names:
         clues.make_case(table, seed, clues=count, riddles=riddles, shape=shape, place=place, level=level, include=include,
                         exclude=exclude, killer=killer, killer_initial=killer_initial, names=names),
-     [(wording.load_riddles(), "map", "the riddle table must map", "type"), (1, "whole number", "seed must be a whole number", "type"),
+     [({name: [wording.Riddle(f"the one who {does}")] for name, does in (("Cal", "sings"), ("Dee", "dances"), ("Eve", "paints"),
+                                                                        ("Fay", "sails"), ("Gus", "bakes"), ("Ivy", "climbs"))},
+       "map", "the riddle table must map", "type"), (1, "whole number", "seed must be a whole number", "type"),
       (5, "whole number", "clues must be a whole number", "type"), ((1, 2), "none of these", "riddles must be a pair", "type"),
       ((1, 2, 6, 4), "none of these", "shape must be four positive whole numbers", None),
       ("US", "text", "place must be text", "type"), ("easy", "text", "level must be", "type"),

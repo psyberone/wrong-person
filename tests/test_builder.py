@@ -2,6 +2,7 @@
 
 Run from the repository root:  PYTHONPATH=src python3 -m unittest discover -s tests -v
 """
+import functools
 import hashlib
 import json
 import tempfile
@@ -10,7 +11,13 @@ from pathlib import Path
 
 from wrong_person import builder, engine, wording
 
-TABLE = wording.load_riddles()
+
+@functools.lru_cache(maxsize=None)
+def shipped_table():
+    """The shipped riddle table, read when a test first asks and not when this file is imported, so a broken table fails
+    the tests that read it and leaves the rest of this file to run."""
+    return wording.load_riddles()
+
 SEED_1 = "93c75637eede2f5c74e278db1948668f69d0d1308368bf4a3530fa4ae8f825ec"       # SHA-256 of seed 1's board: its names in order, then the killer, the victim and the arrested person
 
 
@@ -129,7 +136,7 @@ class BuildBoard(unittest.TestCase):
     """build_board: a chapter's board around six people named by riddle, and its killer (#10)."""
 
     def refused(self, start, *args, **kwargs):
-        args = args or (TABLE, 1)
+        args = args or (shipped_table(), 1)
         with self.assertRaises(ValueError, msg=(args[1:], kwargs)) as refused:
             builder.build_board(*args, **kwargs)
         message = str(refused.exception)
@@ -139,7 +146,7 @@ class BuildBoard(unittest.TestCase):
     def test_a_chapter_holds_every_part(self):
         self.assertEqual(builder.CHAPTER_SHAPE, (2, 2, 12, 4))
         for seed in (1, 2, 3):
-            setup = builder.build_board(TABLE, seed)
+            setup = builder.build_board(shipped_table(), seed)
             self.assertIsInstance(setup, builder.Setup)
             self.assertIsInstance(setup.board, engine.Board)
             self.assertEqual((len(setup.board), setup.board.shape, setup.seed), (192, (2, 2, 12, 4), seed))
@@ -150,7 +157,7 @@ class BuildBoard(unittest.TestCase):
             self.assertEqual(len(set(people)), 6)
             for name, chosen in setup.riddles:
                 self.assertIn(name, setup.board.names)
-                self.assertIn(chosen, TABLE[name])
+                self.assertIn(chosen, shipped_table()[name])
                 self.assertTrue(wording.counts_for(chosen, "US"))
                 self.assertEqual(chosen.level, "easy")
             self.assertTrue(setup.riddles[0][1].victim)
@@ -161,7 +168,7 @@ class BuildBoard(unittest.TestCase):
                 self.assertEqual(wording.fold(name), name)
             with self.assertRaises(AttributeError):         # a record, not to be changed
                 setup.killer = "Ann"
-        medium = builder.build_board(TABLE, 1, level="medium", extras=0, shape=(1, 1, 3, 3), place="GB")
+        medium = builder.build_board(shipped_table(), 1, level="medium", extras=0, shape=(1, 1, 3, 3), place="GB")
         self.assertEqual((len(medium.riddles), len(medium.board)), (2, 9))
         for name, chosen in medium.riddles:
             self.assertIn(chosen.level, ("easy", "medium"))
@@ -178,21 +185,21 @@ class BuildBoard(unittest.TestCase):
         self.assertEqual({name for name, _ in setup.riddles}, {"Ann", "Bob", "Cal"})
 
     def test_the_same_seed_gives_the_same_board_on_every_python(self):
-        first, again = builder.build_board(TABLE, 1), builder.build_board(TABLE, 1)
+        first, again = builder.build_board(shipped_table(), 1), builder.build_board(shipped_table(), 1)
         self.assertEqual(as_tuple(first), as_tuple(again))
         self.assertEqual(first, again)
         self.assertEqual(hash(first.board), hash(again.board))
-        self.assertNotEqual(first, builder.build_board(TABLE, 2))
-        self.assertEqual(builder.build_board(TABLE, 0), builder.build_board(TABLE, 0))
-        self.assertNotEqual(builder.build_board(TABLE, 0), first)
+        self.assertNotEqual(first, builder.build_board(shipped_table(), 2))
+        self.assertEqual(builder.build_board(shipped_table(), 0), builder.build_board(shipped_table(), 0))
+        self.assertNotEqual(builder.build_board(shipped_table(), 0), first)
         self.assertEqual(digest(first), SEED_1)
         # the pool is put in order before the fill is drawn, so its order as given does not matter
-        self.assertEqual(builder.build_board(TABLE, 1, names=list(reversed(builder.load_names()))), first)
-        self.assertEqual(len({digest(builder.build_board(TABLE, seed)) for seed in range(1, 21)}), 20)
+        self.assertEqual(builder.build_board(shipped_table(), 1, names=list(reversed(builder.load_names()))), first)
+        self.assertEqual(len({digest(builder.build_board(shipped_table(), seed)) for seed in range(1, 21)}), 20)
 
     def test_nothing_kept_off_and_no_near_twin_is_on_the_board(self):
         for seed in range(1, 51):
-            setup = builder.build_board(TABLE, seed)
+            setup = builder.build_board(shipped_table(), seed)
             people = [name for name, _ in setup.riddles]
             kept_off = {plain(name) for _, chosen in setup.riddles for name in chosen.keep_off}
             for name in setup.board.names:
@@ -252,7 +259,7 @@ class BuildBoard(unittest.TestCase):
                          1, extras=1, names=pool, shape=(1, 1, 1, 4), **supplied)
 
     def test_supplied_names_are_on_the_board_and_win(self):
-        setup = builder.build_board(TABLE, 1, include=["Zo\u00eb", "Maxwell"])
+        setup = builder.build_board(shipped_table(), 1, include=["Zo\u00eb", "Maxwell"])
         people = [name for name, _ in setup.riddles]
         for name in ("Zoe", "Maxwell"):
             self.assertIn(name, setup.board.names)
@@ -268,13 +275,13 @@ class BuildBoard(unittest.TestCase):
                 self.assertEqual({name for name, _ in setup.riddles}, {"Bob", "Cal", "Dee"}, (seed, supplied))
                 self.assertEqual(dict(setup.riddles)["Dee"], riddle("seven"))
                 self.assertIn("Maxwell", setup.board.names)
-        self.assertEqual(builder.build_board(TABLE, 1, killer="Maxwell").killer, "Maxwell")
-        self.assertEqual(builder.build_board(TABLE, 1, killer="Zo\u00eb").killer, "Zoe")
+        self.assertEqual(builder.build_board(shipped_table(), 1, killer="Maxwell").killer, "Maxwell")
+        self.assertEqual(builder.build_board(shipped_table(), 1, killer="Zo\u00eb").killer, "Zoe")
         for seed in range(1, 21):
-            self.assertTrue(builder.build_board(TABLE, seed, killer_initial="Q").killer.startswith("Q"), seed)
-            self.assertTrue(builder.build_board(TABLE, seed, killer_initial="z").killer.startswith("Z"), seed)
-            self.assertNotIn("Homer", builder.build_board(TABLE, seed, exclude=["Homer"]).board.names, seed)
-            self.assertNotIn("Zoe", builder.build_board(TABLE, seed, exclude=["Zo\u00eb"]).board.names, seed)
+            self.assertTrue(builder.build_board(shipped_table(), seed, killer_initial="Q").killer.startswith("Q"), seed)
+            self.assertTrue(builder.build_board(shipped_table(), seed, killer_initial="z").killer.startswith("Z"), seed)
+            self.assertNotIn("Homer", builder.build_board(shipped_table(), seed, exclude=["Homer"]).board.names, seed)
+            self.assertNotIn("Zoe", builder.build_board(shipped_table(), seed, exclude=["Zo\u00eb"]).board.names, seed)
         # with every ordinary place taken by a supplied name, the killer comes from them
         full = builder.build_board(table, 1, extras=1, names=pool + ["Quinn"], shape=(1, 1, 1, 4), include=["Quentin"],
                                    killer_initial="Q")
@@ -284,18 +291,18 @@ class BuildBoard(unittest.TestCase):
 
     def test_wrong_input_is_refused(self):
         for seed in (True, "1", 1.5, None):
-            self.refused(f"seed must be a whole number 0 or more, got {type(seed).__name__}", TABLE, seed)
+            self.refused(f"seed must be a whole number 0 or more, got {type(seed).__name__}", shipped_table(), seed)
         for seed in (-1, -2):           # Random(-1) is Random(1): a negative seed would give its positive's board
-            self.refused(f"seed must be a whole number 0 or more, got {seed}", TABLE, seed)
+            self.refused(f"seed must be a whole number 0 or more, got {seed}", shipped_table(), seed)
         self.refused("shape must be four positive whole numbers", shape=(2, 2, 12))
         self.refused("shape (1, 1, 1, 1) holds 1 name, but the board needs at least 7: 6 named by riddle and 1 more",
                      shape=(1, 1, 1, 1))
         self.refused("shape (1, 1, 1, 6) holds 6 names, but the board needs at least 7", shape=(1, 1, 1, 6))
-        builder.build_board(TABLE, 1, shape=(1, 1, 1, 7))
+        builder.build_board(shipped_table(), 1, shape=(1, 1, 1, 7))
         self.refused("shape (1, 1, 1, 8) holds 8 names, but the board needs at least 9: 6 named by riddle and 3 more",
                      shape=(1, 1, 1, 8), include=["Ann", "Bob"], killer="Cal")
-        builder.build_board(TABLE, 1, shape=(1, 1, 1, 8), include=["Ann", "Bob"], killer="Bob")
-        builder.build_board(TABLE, 1, shape=(1, 1, 1, 9), include=["Ann", "Bob"], killer="Cal")
+        builder.build_board(shipped_table(), 1, shape=(1, 1, 1, 8), include=["Ann", "Bob"], killer="Bob")
+        builder.build_board(shipped_table(), 1, shape=(1, 1, 1, 9), include=["Ann", "Bob"], killer="Cal")
         self.refused("place: 'FR' is not a known place or group", place="FR")
         self.refused("place: 'UK' is not a code; write 'GB'", place="UK")
         self.refused("place must be text, got list", place=["US"])

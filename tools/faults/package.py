@@ -192,7 +192,10 @@ E496 and on came with clue selection, src/wrong_person/clues.py: the clues a
 case may use, the walk that picks them, the proof every case passes before it
 is handed over, and a whole case from a seed (issues #10, #9 and #2). They
 carry the tag `u11` for the work unit. The AI coding assistant planted them
-against its own change: one or more for each case its tests hold.
+against its own change: one or more for each case its tests hold. E612 and on,
+tag `u11r`, came from the first review of that unit; the AI coding assistant
+planted them against its own fixes, one or more for each new test case: a test
+module that reads the riddle table when it is imported.
 """
 
 E, W, R, J, T = ("src/wrong_person/engine.py", "src/wrong_person/wording.py", "README.md",
@@ -210,6 +213,7 @@ CV = "test_clues.Vocabulary."
 WL = "test_clues.Walk."
 CP = "test_clues.Proof."
 CM = "test_clues.MakeCase."
+TI = "test_imports.Imports."
 
 FAULTS = [
     # ---- behaviour that was right but unpinned
@@ -2218,4 +2222,9 @@ FAULTS = [
      RVF + "test_every_function_the_page_names_is_in_the_package",
      [(RW, "`clues.candidates`; and a case made by any means, to be proved: `clues.prove`,",
           "`clues.candidates`; and a case made by any means, to be proved: `clues.proof`,")]),
+    # ---- work unit 11, first review: what the gates found
+    ("E612 [u11r] a test module reads the riddle table when it is imported",
+     TI + "test_every_test_module_imports_with_nothing_read_or_built",
+     [("tests/test_clues.py", 'HAND = builder.Setup(EIGHT, "Ann", "Hal", "Bob", (), 0)\n',
+       'HAND = builder.Setup(EIGHT, "Ann", "Hal", "Bob", (), 0)\nTABLE = shipped_table()\n')]),
 ]
