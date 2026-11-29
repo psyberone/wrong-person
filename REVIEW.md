@@ -80,9 +80,7 @@ and the name pool.
 
 Comes in, from the program that calls it:
 
-- names and a shape for a board: `engine.Board`, which takes one piece of text
-  in place of a list as its names, one letter each
-  ([#37](https://github.com/psyberone/wrong-person/issues/37));
+- names and a shape for a board: `engine.Board`;
 - rules: `engine.Rule`, and a rule saved as a list: `engine.Rule.from_list`;
 - the letter sets and the named people that clues may use: `engine.rule_space`;
 - a saved case, which may have been saved by an earlier version:
@@ -93,29 +91,36 @@ Comes in, from the program that calls it:
   `wording.Riddle`;
 - a riddle table already in memory, as the file holds it: `wording.check_riddles`;
 - a name pool file, either the one shipped in `src/wrong_person/names.json` or one
-  the caller names, read by the board builder in `src/wrong_person/builder.py`;
+  the caller names: `builder.load_names`, in the board builder,
+  `src/wrong_person/builder.py`;
+- a riddle table, a seed and the choices for a chapter (its shape, place and
+  level, names to include or exclude, the killer or the killer's initial, how many
+  more people are named by riddle, and a name pool): `builder.build_board`;
+- a name to hold to the name rule, and text to take the accents off:
+  `wording.name_problem` and `wording.fold`; and two names to compare:
+  `builder.near_twins`;
 - a code for a place or a group of places: `wording.counts_for` and
   `wording.riddles_for`, which refuse a wrong code with a `ValueError`
   ([#15](https://github.com/psyberone/wrong-person/issues/15));
 - riddle text: `wording.sentence` and `wording.arrest`;
-- letters, names and numbers given straight to four helpers that are public too:
-  `wording.letters`, `engine.matches`, `engine.Board.index` and
-  `engine.Board.cells`.
+- letters, names, rules and numbers given straight to five helpers that are
+  public too: `wording.letters`, `engine.matches`, `engine.holds`,
+  `engine.Board.index` and `engine.Board.cells`.
 
-Apart from those four helpers, what is wrong in what these are given is refused
+Apart from those five helpers, what is wrong in what these are given is refused
 with a `ValueError` that says what is wrong, or, for a riddle table in memory,
-listed by `wording.check_riddles`. Something of the wrong kind altogether, such
-as a number where a list of names belongs, can meet one of Python's own errors
-instead, and a riddle file that cannot be opened raises Python's `OSError`. The
-four helpers check little, and much of what they cannot use meets one of
-Python's own errors
-([#37](https://github.com/psyberone/wrong-person/issues/37)). The engine's
-other functions that take a board or rules, such as `engine.survivors` and
-`engine.audit`, take them as the calls above made them and do not check them
-again. Two of them, `engine.holds` and `engine.decoys`, also take a suspect's
-number, and do not check that either. In the same way, `wording.counts_for` and
-`wording.riddles_for` take riddles as `wording.load_riddles` made them and do not
-check them again.
+listed by `wording.check_riddles`. That holds for something of the wrong kind
+altogether too, such as a number where a list of names belongs: the message says
+what was wanted and names the kind that came, without quoting it. A riddle or
+name pool file that cannot be opened raises Python's `OSError`. The five helpers
+check little, and much of what they cannot use meets one of Python's own errors.
+The engine's other functions that take a board or rules, such as
+`engine.survivors` and `engine.audit`, check once that they are an `engine.Board`
+and `engine.Rule` records, and take them as the calls above made them. Of the two
+that also take a suspect's number, `engine.decoys` checks that it is a whole
+number and `engine.holds` does not check it. In the same way, `wording.counts_for`
+and `wording.riddles_for` check that each riddle is a `wording.Riddle`, and take
+it as `wording.load_riddles` made it.
 
 Goes out, to the program that calls it:
 
@@ -127,6 +132,12 @@ Goes out, to the program that calls it:
   the package does not refuse
   ([#41](https://github.com/psyberone/wrong-person/issues/41));
 - a case as JSON text, in plain ASCII: `engine.case_to_json`;
+- a chapter as a record that cannot be changed, a `builder.Setup`, from
+  `builder.build_board`: its board, its killer, its victim, the person arrested
+  and each person named by riddle with the riddle drawn for them, every name
+  without accents. The same seed and choices give the same chapter on every
+  supported Python;
+- a name pool as a tuple of names without accents, from `builder.load_names`;
 - riddles as records that cannot be changed, from `wording.load_riddles` and
   `wording.riddles_for`, and whether a riddle counts for a code, from
   `wording.counts_for`. A record's text, names to keep off and note on who it
@@ -136,7 +147,8 @@ Goes out, to the program that calls it:
   own form, in quotes and with control and format characters written as escapes;
   some other characters that print as nothing are left as they are. A riddle
   table's problems also give each person's name as it is written, and
-  `wording.load_riddles` begins its message with the file's name
+  `wording.load_riddles` and `builder.load_names` begin their messages with the
+  file's name
   ([#38](https://github.com/psyberone/wrong-person/issues/38)).
 
 ### The tools, `tools/`

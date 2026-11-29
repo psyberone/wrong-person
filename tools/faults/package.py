@@ -174,7 +174,8 @@ given the parts of the check they read, which the rule no longer sees: each
 now hands them to name_problem as well. From E362 on they plant faults in the
 board builder, src/wrong_person/builder.py, and the name pool it reads,
 src/wrong_person/names.json; E371, E378 and E379 were written again when the
-pool's check moved into a function that build_board shares.
+pool's check moved into a function that build_board shares. E466 to E470
+take off REVIEW.md the names of the ways in this work unit added there.
 """
 
 E, W, R, J, T = ("src/wrong_person/engine.py", "src/wrong_person/wording.py", "README.md",
@@ -185,6 +186,7 @@ RR = "test_engine.RiddleRecords."
 WK = "test_engine.WrongKinds."
 BN = "test_builder.Names."
 BB = "test_builder.BuildBoard."
+RW, RVF = "REVIEW.md", "test_review.ReviewPage."
 
 FAULTS = [
     # ---- behaviour that was right but unpinned
@@ -1731,4 +1733,24 @@ FAULTS = [
     ("E465 [u10] the draws are taken from the low end only",
      BB + "test_the_same_seed_gives_the_same_board_on_every_python",
      [(B, 'return min(n - 1, int(rng.random() * n))', 'return min(n - 1, int(rng.random() * n / 2))')]),
+    # ---- work unit 10: the review page names the board builder's ways in
+    ("E466 [u10] the review page leaves engine.holds off its helpers",
+     RVF + "test_every_function_the_page_names_is_in_the_package",
+     [(RW, "`engine.matches`, `engine.holds`,\n", "`engine.matches`,\n"),
+      (RW, "number and `engine.holds` does not check it.", "number and the other does not check it.")]),
+    ("E467 [u10] the review page does not name builder.build_board",
+     RVF + "test_every_function_the_page_names_is_in_the_package",
+     [(RW, "named by riddle, and a name pool): `builder.build_board`;", "named by riddle, and a name pool): the board builder;"),
+      (RW, "  `builder.build_board`: its board", "  the board builder: its board")]),
+    ("E468 [u10] the review page does not name builder.load_names",
+     RVF + "test_every_function_the_page_names_is_in_the_package",
+     [(RW, "the caller names: `builder.load_names`, in", "the caller names: read in"),
+      (RW, "without accents, from `builder.load_names`;", "without accents, from the builder;"),
+      (RW, "`wording.load_riddles` and `builder.load_names` begin", "`wording.load_riddles` and the builder begin")]),
+    ("E469 [u10] the review page does not name wording.name_problem",
+     RVF + "test_every_function_the_page_names_is_in_the_package",
+     [(RW, "`wording.name_problem` and `wording.fold`;", "the name rule and `wording.fold`;")]),
+    ("E470 [u10] the review page does not name wording.fold",
+     RVF + "test_every_function_the_page_names_is_in_the_package",
+     [(RW, "`wording.name_problem` and `wording.fold`;", "`wording.name_problem` and folding;")]),
 ]
