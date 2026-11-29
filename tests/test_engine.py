@@ -1720,12 +1720,14 @@ KINDS = {
     "text": lambda value: isinstance(value, str),
     "text or bytes": lambda value: isinstance(value, (str, bytes)),
     "text or nothing": lambda value: value is None or isinstance(value, str),
+    "list or nothing": lambda value: value is None or isinstance(value, list),
     "map": lambda value: isinstance(value, dict),
     "whole number": lambda value: type(value) is int,
     "true or false": lambda value: type(value) is bool,
     "none of these": lambda value: False,
 }
 BOARD = e.Board(NAMES, SHAPE)
+SMALL_TABLE = {name: [wording.Riddle("the cat")] for name in ("Cal", "Dee", "Eve")}
 # Each way in: its label, what to call, and for each place in turn the good value, what the place takes, how its message
 # starts, and what else the message says of what came: its "type" (the kind's name, as #37 asks) or its "value" (a
 # message older than #37, which quotes what came, and which the tests above pin word for word).
@@ -1764,11 +1766,23 @@ WAYS_IN = [
     ("fold", wording.fold, [("Zo\u00eb", "text", "text to fold must be text", "type")]),
     ("load_names", builder.load_names, [(None, "text or nothing", "a name pool's path must be text or a path", "type")]),
     ("near_twins", builder.near_twins, [("Ann", "text", "names must be text", "type"), ("Anna", "text", "names must be text", "type")]),
+    # Each keyword of build_board in turn, on a small board so the good call is quick. A shape is refused as Board refuses it.
+    ("build_board", lambda table, seed, shape, place, level, include, exclude, killer, killer_initial, extras, names:
+        builder.build_board(table, seed, shape=shape, place=place, level=level, include=include, exclude=exclude,
+                            killer=killer, killer_initial=killer_initial, extras=extras, names=names),
+     [(SMALL_TABLE, "map", "the riddle table must map", "type"), (1, "whole number", "seed must be a whole number", "type"),
+      ((1, 1, 2, 4), "none of these", "shape must be four positive whole numbers", None),
+      ("US", "text", "place must be text", "type"), ("easy", "text", "level must be", "type"),
+      (["Ann"], "list", "include must be a list of names", "type"), (["Bob"], "list", "exclude must be a list of names", "type"),
+      (None, "text or nothing", "killer must be a name or None", "type"),
+      (None, "text or nothing", "killer_initial must be one letter A to Z", "type"),
+      (1, "whole number", "extras must be a whole number 0 or more", "type"),
+      (None, "list or nothing", "names must be a list of names", "type")]),
 ]
 # Public, and taking what they are given as the ways in made it: they check little (REVIEW.md).
 HELPERS = {"matches", "holds", "letters", "Board.index", "Board.cells"}
 # Records the package makes and hands out.
-RECORDS = {"Audit", "Riddle"}
+RECORDS = {"Audit", "Riddle", "Setup"}
 # A riddle table in memory has its problems listed, not raised (REVIEW.md): test_a_table_of_the_wrong_kind_is_listed_not_raised.
 LISTED = {"check_riddles"}
 MODULES = (e, wording, builder)
@@ -1831,7 +1845,7 @@ class WrongKinds(unittest.TestCase):
                                                "rule_space", "survivors"})
         self.assertEqual(public_callables(wording), {"Riddle", "arrest", "check_riddles", "counts_for", "letters", "load_riddles",
                                                      "riddles_for", "sentence", "name_problem", "fold"})
-        self.assertEqual(public_callables(builder), {"load_names", "near_twins"})
+        self.assertEqual(public_callables(builder), {"load_names", "near_twins", "build_board", "Setup"})
 
     def test_a_board_refuses_text_as_its_names(self):
         for names in ("Ab", b"Ab", bytearray(b"Ab")):
