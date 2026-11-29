@@ -3,9 +3,13 @@
 Run from the repository root:  PYTHONPATH=src python3 -m unittest discover -s tests -v
 """
 import dataclasses
+import functools
+import hashlib
+import json
 import random
 import string
 import unittest
+from unittest import mock
 
 from wrong_person import builder, clues, engine, wording
 
@@ -357,6 +361,149 @@ class Proof(unittest.TestCase):
             self.refused(changed(seed=seed), f"the seed must be a whole number 0 or more, got {got}")
         for riddles in ([("Amber", AMBER)], (("Amber", "the light"),), (("Amber",),), ((5, AMBER),), (["Amber", AMBER],)):
             self.refused(changed(riddles=riddles), "the riddles must be a tuple of (name, wording.Riddle) pairs")
+
+
+def digest(case):
+    """The SHA-256 of what a case prints and proves: the names, the rules, the three people and each riddle's text."""
+    parts = [list(case.board.names), [rule.to_list() for rule in case.rules], case.killer, case.victim, case.decoy,
+             [[name, riddle.text] for name, riddle in case.riddles]]
+    return hashlib.sha256(json.dumps(parts).encode("utf-8")).hexdigest()
+
+
+def again(case):
+    """The case made again from its own parts, so prove sees a record nothing else has touched."""
+    return clues.Case(case.board, case.rules, case.killer, case.victim, case.decoy, case.riddles, case.seed)
+
+
+# Seed 1's case at the defaults, the same on every Python the package supports
+SEED_1_DIGEST = "137556d72462ebe54f823f82f81e0373a1f00c273d01f604be4942f2e7ad718b"
+
+
+@functools.lru_cache(maxsize=None)
+def seed_1():
+    """Seed 1's case at the defaults, made once, in the first test that asks: a fault that stops make_case fails that test."""
+    return clues.make_case(TABLE, 1)
+
+
+class MakeCase(unittest.TestCase):
+    """make_case: a chapter's case from a seed, proved in the same call, the same on every Python (#10, #9, #2)."""
+
+    @property
+    def case(self):
+        return seed_1()
+
+    def refused(self, message, *args, **options):
+        with self.assertRaises(ValueError) as refused:
+            clues.make_case(*args, **options)
+        self.assertEqual(str(refused.exception), message)
+
+    def test_a_chapter_case_is_proved_and_whole(self):
+        case = self.case
+        self.assertIsInstance(case, clues.Case)
+        self.assertEqual(len(case.rules), 6)
+        self.assertEqual(case.rules[-1], engine.Rule("name", "is", case.decoy, False))
+        self.assertIn(sum(rule.match == "is" for rule in case.rules[:-1]), (1, 2))
+        self.assertEqual(len(case.board), 192)
+        self.assertEqual(case.seed, 1)
+        self.assertEqual([name for name, _ in case.riddles][:2], [case.victim, case.decoy])
+        self.assertIs(clues.prove(case), case)
+        made = again(case)
+        self.assertIs(clues.prove(made), made)
+
+    def test_the_same_seed_gives_the_same_case_on_every_python(self):
+        self.assertEqual(clues.make_case(TABLE, 1), self.case)
+        self.assertEqual(digest(self.case), SEED_1_DIGEST)
+        self.assertEqual(len({digest(clues.make_case(TABLE, seed)) for seed in range(1, 21)}), 20)
+
+    def test_every_seed_builds_a_proved_case(self):
+        for options in ({"shape": (1, 2, 6, 4)}, {"shape": (2, 2, 6, 4)}, {"clues": 4}, {"clues": 7}):
+            for seed in range(20):
+                case = clues.make_case(TABLE, seed, **options)
+                self.assertEqual(len(case.rules), options.get("clues", 5) + 1, (options, seed))
+                self.assertEqual(len(case.board), {(1, 2, 6, 4): 48, (2, 2, 6, 4): 96}.get(options.get("shape"), 192))
+                clues.prove(again(case))
+        for seed in range(200):
+            case = clues.make_case(TABLE, seed)
+            self.assertEqual((len(case.rules), case.seed), (6, seed))
+            self.assertIn(sum(rule.match == "is" for rule in case.rules[:-1]), (1, 2), seed)
+            clues.prove(again(case))
+
+    def test_an_unproved_case_cannot_be_returned(self):
+        # a walk that hands back clues one of which can be dropped: prove refuses them, and nothing is returned
+        with mock.patch.object(clues, "_walk", lambda setup, rules, masks, k, rng, riddles: list(range(k))):
+            with self.assertRaises(ValueError):
+                clues.make_case(TABLE, 1)
+
+    def test_supplied_names_hold(self):
+        off = self.case.board.names[0]
+        case = clues.make_case(TABLE, 1, include=["Zinnia"], exclude=[off], killer="Quentin")
+        self.assertEqual(case.killer, "Quentin")
+        self.assertIn("Zinnia", case.board.names)
+        self.assertNotIn(off, case.board.names)
+        self.assertTrue(clues.make_case(TABLE, 1, killer_initial="j").killer.startswith("J"))
+        # a pool of names fills the board: every name on it is from the pool, or a person named by riddle
+        pool = sorted(builder.load_names())[:250]
+        self.assertEqual([name for name in clues.make_case(TABLE, 1, names=pool).board.names
+                          if name not in pool and name not in TABLE], [])
+        self.assertTrue([name for name in self.case.board.names if name not in pool and name not in TABLE])
+
+    def test_the_tries_go_on_to_the_last_walk_and_the_next_board(self):
+        # walks that fail as often as asked, then walk as before: no seed of 0 to 199 needs a second board today
+        def failing(times):
+            calls, real = [], clues._walk
+
+            def walk(*args, **options):
+                calls.append(None)
+                return None if len(calls) <= times else real(*args, **options)
+            return walk
+        first = clues.make_case(TABLE, 1, shape=(1, 2, 6, 4))
+        with mock.patch.object(clues, "_walk", failing(clues.WALKS - 1)):
+            self.assertEqual(clues.make_case(TABLE, 1, shape=(1, 2, 6, 4)).board, first.board)     # the last walk
+        with mock.patch.object(clues, "_walk", failing(clues.WALKS)):
+            second = clues.make_case(TABLE, 1, shape=(1, 2, 6, 4))                                 # the next board
+        self.assertNotEqual(second.board, first.board)
+        made = again(second)
+        self.assertIs(clues.prove(made), made)
+        with mock.patch.object(clues, "_walk", failing(clues.WALKS * (clues.BOARDS - 1))):
+            clues.make_case(TABLE, 1, shape=(1, 2, 6, 4))                                          # the last board
+        with mock.patch.object(clues, "_walk", failing(clues.WALKS * clues.BOARDS)):
+            with self.assertRaises(ValueError):
+                clues.make_case(TABLE, 1, shape=(1, 2, 6, 4))
+        self.assertEqual((clues.BOARDS, clues.WALKS), (30, 200))
+
+    def test_wrong_input_is_refused(self):
+        for seed, got in ((-1, "-1"), (True, "bool"), ("1", "str")):
+            self.refused(f"seed must be a whole number 0 or more, got {got}", TABLE, seed)
+        for count, got in ((2, "2"), (10, "10"), (True, "bool"), (5.0, "float")):
+            self.refused(f"clues must be a whole number from 3 to 9, got {got}", TABLE, 1, clues=count)
+        for quota in ((0, 1), (2, 1), (1, 5)):
+            self.refused(f"riddles must be a pair of whole numbers with 0 < low <= high <= 4 (one less than the clues), "
+                         f"got {quota}", TABLE, 1, riddles=quota)
+        for quota in ([1, 2], (1,), (1, 2, 3), (1, "2"), (True, 1), None):
+            self.refused(f"riddles must be a pair of whole numbers, low and high, got {type(quota).__name__}",
+                         TABLE, 1, riddles=quota)
+        # a board option is refused as build_board refuses it, in its own words
+        for option in ({"shape": (1, 1, 1, 2)}, {"place": "Mars"}, {"level": "tricky"}, {"killer": 5}):
+            with self.assertRaises(ValueError) as built:
+                builder.build_board(TABLE, 0, **option)
+            self.refused(str(built.exception), TABLE, 1, **option)
+
+    def test_no_case_ends_in_a_plain_error(self):
+        # a board of eight holds five people besides the killer, the arrested person and the victim: six clues cannot each
+        # strike a witness of their own (the walk's five riddle clues, owed first, end each walk early: 3 s on a loaded Mac)
+        self.refused("seed 3: no case was found on 30 boards with 200 walks on each", TABLE, 3, clues=6, riddles=(5, 5),
+                     shape=(1, 1, 2, 4))
+        # a board names five people a clue may be about, and no two clues are about one person
+        self.refused("riddles asks for at least 6 riddle clues, and a board names 5 people a clue may be about",
+                     TABLE, 1, clues=7, riddles=(6, 6), shape=(1, 2, 6, 4))
+
+    def test_the_riddle_quota_is_met(self):
+        # at the defaults a case holds one riddle clue; asked for two, it holds two
+        for seed in (1, 2, 3):
+            case = clues.make_case(TABLE, seed, riddles=(2, 2))
+            self.assertEqual(sum(rule.match == "is" for rule in case.rules[:-1]), 2, seed)
+            made = again(case)
+            self.assertIs(clues.prove(made), made)
 
 
 if __name__ == "__main__":

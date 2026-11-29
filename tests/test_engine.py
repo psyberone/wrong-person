@@ -1792,6 +1792,19 @@ WAYS_IN = [
     ("prove", clues.prove, [(clues.Case(BOARD, tuple(CASE), "Maxwell", "Ruth", "Michael",
                                         (("Ruth", wording.Riddle("the gleaner in the fields")), ("Michael", wording.Riddle(RIDDLE))), 0),
                              "none of these", "case must be a clues.Case", "type")]),
+    # Each keyword of make_case in turn, on a small board so the good call is quick. A board option is refused as
+    # build_board refuses it.
+    ("make_case", lambda table, seed, count, riddles, shape, place, level, include, exclude, killer, killer_initial, names:
+        clues.make_case(table, seed, clues=count, riddles=riddles, shape=shape, place=place, level=level, include=include,
+                        exclude=exclude, killer=killer, killer_initial=killer_initial, names=names),
+     [(wording.load_riddles(), "map", "the riddle table must map", "type"), (1, "whole number", "seed must be a whole number", "type"),
+      (5, "whole number", "clues must be a whole number", "type"), ((1, 2), "none of these", "riddles must be a pair", "type"),
+      ((1, 2, 6, 4), "none of these", "shape must be four positive whole numbers", None),
+      ("US", "text", "place must be text", "type"), ("easy", "text", "level must be", "type"),
+      (["Ann"], "list", "include must be a list of names", "type"), (["Bob"], "list", "exclude must be a list of names", "type"),
+      (None, "text or nothing", "killer must be a name or None", "type"),
+      (None, "text or nothing", "killer_initial must be one letter A to Z", "type"),
+      (None, "list or nothing", "names must be a list of names", "type")]),
 ]
 # Public, and taking what they are given as the ways in made it: they check little (REVIEW.md).
 HELPERS = {"matches", "holds", "letters", "Board.index", "Board.cells"}
@@ -1865,7 +1878,7 @@ class WrongKinds(unittest.TestCase):
         self.assertEqual(public_callables(wording), {"Riddle", "arrest", "check_riddles", "counts_for", "letters", "load_riddles",
                                                      "riddles_for", "sentence", "name_problem", "fold"})
         self.assertEqual(public_callables(builder), {"load_names", "near_twins", "build_board", "Setup"})
-        self.assertEqual(public_callables(clues), {"candidates", "prove", "Case"})
+        self.assertEqual(public_callables(clues), {"candidates", "make_case", "prove", "Case"})
 
     def test_the_copies_mutmut_makes_are_not_ways_in(self):
         # mutmut, which the mutation job runs, puts each mutant of a function beside it, under a name with "__mutmut_" in it

@@ -14,6 +14,7 @@ person, as the old prototype chose them; every draw comes from one random.Random
 its random() alone (builder._below), and every score is a whole number, so a seed gives
 the same clues on every Python and every machine.
 """
+import random
 import string
 from dataclasses import dataclass
 
@@ -28,6 +29,7 @@ RIDDLE_SCOPES = ("line", "next_to", "near")                     # where a riddle
 # The walk's mix: a clue for (not against) scores as if 5/4 times nearer the curve's aim; the best few are the first
 # BEST that fit within 9/7 times the best fit (about the old prototype's 0.2 and 0.25 on a log scale, and its eight)
 POSITIVE, WITHIN, BEST = (5, 4), (9, 7), 8
+BOARDS, WALKS = 30, 200      # make_case's tries: boards from one seed, and walks on each board
 _SCALE = 1 << 256           # a fit is a ratio times this, as a whole number: far finer than any two fits differ
 
 
@@ -46,14 +48,24 @@ def _masks(board, rules):
     """Each rule's survivors on the board, as a tuple of whole numbers: bit i of a rule's
     number is set when suspect i satisfies it (engine.holds)."""
     everyone = (1 << len(board)) - 1
-    seen = {scope: [sum(1 << j for j in board.cells(scope, i)) for i in range(len(board))] for scope in engine.SCOPES}
+    groups = {}         # scope -> (the cells looked at, the suspects who look at just those), all as bits
+    for scope in engine.SCOPES:
+        seen = {}
+        for i in range(len(board)):
+            cells = sum(1 << j for j in board.cells(scope, i))
+            seen[cells] = seen.get(cells, 0) | 1 << i
+        groups[scope] = tuple(seen.items())         # everyone on one line looks at that line: one group, worked once
     found = {}          # (match, value) -> the names that match, as bits
+    hits = {}           # (scope, match, value) -> the suspects who see a name that matches: a rule and its opposite share it
     masks = []
     for rule in rules:
         key = (rule.match, rule.value)
         if key not in found:
             found[key] = sum(1 << j for j, name in enumerate(board.upper) if engine.matches(rule.match, rule.value, name))
-        hit = sum(1 << i for i, cells in enumerate(seen[rule.scope]) if cells & found[key])
+        place = (rule.scope,) + key
+        if place not in hits:
+            hits[place] = sum(who for cells, who in groups[rule.scope] if cells & found[key])     # the groups share no one
+        hit = hits[place]
         masks.append(hit if rule.positive else everyone & ~hit)
     return tuple(masks)
 
@@ -245,3 +257,73 @@ def prove(case):
     wording.arrest(arrested)
     _printed("the victim's riddle", engine.Rule("line", "is", board.names[victim]), given[board.upper[victim]].text)
     return case
+
+
+def _quota(riddles, clues):
+    """The riddle clues asked for, (low, high), or a ValueError naming `riddles`."""
+    if not (isinstance(riddles, tuple) and len(riddles) == 2 and all(type(end) is int for end in riddles)):
+        raise ValueError(f"riddles must be a pair of whole numbers, low and high, got {_kind(riddles)}")
+    low, high = riddles
+    if not 0 < low <= high <= clues - 1:
+        raise ValueError(f"riddles must be a pair of whole numbers with 0 < low <= high <= {clues - 1} (one less than "
+                         f"the clues), got {riddles}")
+    return low, high
+
+
+def make_case(table, seed, *, clues=5, riddles=(1, 2), shape=builder.CHAPTER_SHAPE, place="US", level="easy",
+              include=(), exclude=(), killer=None, killer_initial=None, names=None):
+    """A chapter's case from the riddle table and a seed -> Case, which prove has passed in this call.
+
+    `clues` clues (3 to 9; the chapter uses 5) and the note, with from `riddles[0]` to `riddles[1]` of the clues about
+    a person named by riddle (at least one, and fewer than `clues`). One random.Random(seed) gives everything: up to
+    BOARDS boards, each built by builder.build_board with a seed drawn from it and the board options given here
+    (`shape`, `place`, `level`, `include`, `exclude`, `killer`, `killer_initial`, `names`, as build_board takes them),
+    and up to WALKS walks on each. The first walk to finish is the case: its clues are shuffled with the same
+    Random, and the note, Rule("name", "is", <arrested person>, False), goes last.
+
+    A seed that is not a whole number 0 or more (True is not one), `clues` that is not a whole number 3 to 9, and
+    `riddles` that is not such a pair are refused with a ValueError that starts by naming them; a board option is
+    refused as build_board refuses it, in its words. A quota the board's riddle people cannot meet, and a seed no case
+    comes from in the tries, end in a ValueError that says so. Never a best attempt: a case is only ever returned
+    proved.
+    """
+    if type(seed) is not int or seed < 0:
+        got = seed if type(seed) is int else _kind(seed)
+        raise ValueError(f"seed must be a whole number 0 or more, got {got}")
+    if type(clues) is not int or not 3 <= clues <= 9:
+        got = clues if type(clues) is int else _kind(clues)
+        raise ValueError(f"clues must be a whole number from 3 to 9, got {got}")
+    low, high = _quota(riddles, clues)
+    rng = random.Random(seed)
+    for _ in range(BOARDS):
+        setup = builder.build_board(table, builder._below(rng, 1 << 32), shape=shape, place=place, level=level,
+                                    include=include, exclude=exclude, killer=killer, killer_initial=killer_initial,
+                                    names=names)
+        board, said = setup.board, dict(setup.riddles)
+        named = [name for name, _ in setup.riddles if name != setup.decoy]
+        if low > len(named):            # no two clues share a match and its letters: one riddle clue a person at most
+            raise ValueError(f"riddles asks for at least {low} riddle clues, and a board names {len(named)} people a "
+                             "clue may be about")
+        everyone = candidates(board, named)
+        masks = _masks(board, everyone)
+        both = 1 << board.index(setup.killer) | 1 << board.index(setup.decoy)
+        kept = [at for at, mask in enumerate(masks) if mask & both == both]    # what no walk could take, left out once
+        rules, masks = tuple(everyone[at] for at in kept), tuple(masks[at] for at in kept)
+        for _ in range(WALKS):
+            chosen = _walk(setup, rules, masks, clues, rng, riddles=(low, high))
+            if chosen is not None:
+                break
+        else:
+            continue
+        for at in range(len(chosen) - 1, 0, -1):            # printed order: shuffled, with this one Random
+            other = builder._below(rng, at + 1)
+            chosen[at], chosen[other] = chosen[other], chosen[at]
+        told = tuple(rules[at] for at in chosen)
+        people = [setup.victim, setup.decoy]           # then each person a clue is about, once, in printed order
+        for rule in told:
+            if rule.match == "is" and rule.value not in people:
+                people.append(rule.value)
+        case = Case(board, told + (engine.Rule("name", "is", setup.decoy, False),), setup.killer, setup.victim,
+                    setup.decoy, tuple((name, said[name]) for name in people), seed)
+        return prove(case)
+    raise ValueError(f"seed {seed}: no case was found on {BOARDS} boards with {WALKS} walks on each")
