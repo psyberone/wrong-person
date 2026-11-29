@@ -2,6 +2,7 @@
 
 Run from the repository root:  PYTHONPATH=src python3 -m unittest discover -s tests -v
 """
+import dataclasses
 import random
 import string
 import unittest
@@ -247,6 +248,115 @@ class Walk(unittest.TestCase):
         for seed in range(32):
             self.assertEqual(walk([near, far, last], 2, seed), [0, 2], seed)
             self.assertEqual(walk([near, three, last], 2, seed), [0, 2], seed)
+
+
+# A case made by hand on the small board: Maxwell did it, Amber is the victim, Michael is arrested, and one clue is about Holly
+R = engine.Rule
+NOTE = R("name", "is", "Michael", False)
+HAND_RULES = (R("line", "is", "Holly", False),        # Holly's line is out: Holly, Jack, Ruth
+              R("name", "ends", "SLAY", True),        # Amber, Edith and Simon are out, and Holly would be
+              R("next_to", "contains", "A", True),    # Linda and Dennis are out, and Holly would be
+              NOTE)
+AMBER, MICHAEL, HOLLY = (wording.Riddle("the light between red and green"), wording.Riddle("the singer of Thriller"),
+                         wording.Riddle("the plant that decks the halls"))
+HAND_CASE = clues.Case(SMALL, HAND_RULES, "Maxwell", "Amber", "Michael",
+                       (("Amber", AMBER), ("Michael", MICHAEL), ("Holly", HOLLY)), 0)
+
+
+def changed(**fields):
+    return dataclasses.replace(HAND_CASE, **fields)
+
+
+class Proof(unittest.TestCase):
+    """prove: a case is handed over only when the engine and the wording prove it, whatever made it (#9, #2)."""
+
+    def refused(self, case, message):
+        with self.assertRaises(ValueError) as refused:
+            clues.prove(case)
+        self.assertEqual(str(refused.exception), message)
+
+    def test_a_proved_case_is_returned_as_it_came(self):
+        self.assertIs(clues.prove(HAND_CASE), HAND_CASE)
+        self.assertEqual(engine.audit(HAND_RULES, SMALL).killer, SMALL.index("Maxwell"))
+        # a riddle clue may be about the victim (decision 18), whose riddle is then listed once
+        ruth = changed(rules=(R("line", "is", "Ruth", False),) + HAND_RULES[1:], victim="Ruth",
+                       riddles=(("Ruth", HOLLY), ("Michael", MICHAEL)))
+        self.assertIs(clues.prove(ruth), ruth)
+        with self.assertRaises(AttributeError):          # a record, not to be changed
+            HAND_CASE.killer = "Amber"
+
+    def test_a_case_with_two_answers_is_refused(self):
+        self.refused(changed(rules=HAND_RULES[:1] + HAND_RULES[2:]), "the case has 4 answers; it must have one")
+        self.refused(changed(rules=HAND_RULES[:1] + (R("name", "contains", "Q"),) + HAND_RULES[2:]), "the case has 0 answers; it must have one")
+        self.refused(changed(killer="Edith"), "the case's answer is 'Maxwell', not the killer 'Edith'")
+
+    def test_a_droppable_clue_is_refused(self):
+        self.refused(changed(rules=HAND_RULES[:2] + (R("name", "contains", "Z", False),) + HAND_RULES[2:]),
+                     "rule 3 can be dropped, and the case still has one answer")
+
+    def test_clues_needed_only_for_the_victim_are_refused(self):
+        self.refused(changed(victim="Holly", riddles=(("Holly", HOLLY), ("Michael", MICHAEL))),
+                     "rule 1 is needed only to strike the victim, whom a solver strikes for free")
+
+    def test_a_case_with_two_notes_is_refused(self):
+        self.refused(changed(rules=HAND_RULES[:3] + (R("name", "is", "Jack", False), NOTE)),
+                     "the case holds 2 notes; it must hold one, as its last rule")
+        self.refused(changed(rules=HAND_RULES[:3]), "the case holds 0 notes; it must hold one, as its last rule")
+
+    def test_a_note_not_last_is_refused(self):
+        self.refused(changed(rules=(NOTE,) + HAND_RULES[:3]), "the note is rule 1 of 4; it must be the last")
+
+    def test_a_note_about_someone_else_is_refused(self):
+        self.refused(changed(decoy="Edith", riddles=(("Amber", AMBER), ("Edith", MICHAEL), ("Holly", HOLLY))),
+                     "the note strikes 'Michael', not the arrested person 'Edith'")
+
+    def test_a_riddle_holding_the_name_is_refused(self):
+        holly = (("Amber", AMBER), ("Michael", MICHAEL), ("Holly", wording.Riddle("the plant Holly is named for")))
+        self.refused(changed(riddles=holly), "rule 1 cannot be printed: the riddle 'the plant Holly is named for' gives the name away")
+        michael = (("Amber", AMBER), ("Michael", wording.Riddle("Michael of the moonwalk")), ("Holly", HOLLY))
+        self.refused(changed(riddles=michael), "the arrest cannot be printed: the riddle 'Michael of the moonwalk' gives the name away")
+        amber = (("Amber", wording.Riddle("AMBER, the light")), ("Michael", MICHAEL), ("Holly", HOLLY))
+        self.refused(changed(riddles=amber), "the victim's riddle cannot be printed: the riddle 'AMBER, the light' gives the name away")
+        for blank in ("", "  "):
+            self.refused(changed(riddles=(("Amber", AMBER), ("Michael", wording.Riddle(blank)), ("Holly", HOLLY))),
+                         "the arrest cannot be printed: a named person is only ever printed as a riddle, and none was given")
+
+    def test_a_named_person_without_a_riddle_is_refused(self):
+        self.refused(changed(riddles=(("Amber", AMBER), ("Michael", MICHAEL))), "rule 1 is about 'Holly', who has no riddle in the case")
+        self.refused(changed(riddles=(("Michael", MICHAEL), ("Holly", HOLLY))), "the victim, 'Amber', has no riddle in the case")
+        self.refused(changed(riddles=(("Amber", AMBER), ("Holly", HOLLY))), "the arrested person, 'Michael', has no riddle in the case")
+        # the riddles come in order: the victim's, the arrested person's, then those of the people the clues are about
+        self.refused(changed(riddles=(("Michael", MICHAEL), ("Amber", AMBER), ("Holly", HOLLY))),
+                     "the riddles must be for 'Amber', 'Michael', 'Holly', in that order; got 'Michael', 'Amber', 'Holly'")
+        self.refused(changed(riddles=(("Amber", AMBER), ("Michael", MICHAEL), ("Holly", HOLLY), ("Ruth", HOLLY))),
+                     "the riddles must be for 'Amber', 'Michael', 'Holly', in that order; got 'Amber', 'Michael', 'Holly', 'Ruth'")
+
+    def test_the_victim_as_killer_is_refused(self):
+        self.refused(changed(victim="Maxwell"), "the victim is the killer")
+        self.refused(changed(victim="Michael"), "the victim is the arrested person")
+        self.refused(changed(decoy="Maxwell"), "the arrested person is the killer")
+        self.refused(changed(victim="Zed"), "the victim, 'Zed', is not on the board")
+        self.refused(changed(killer="Zed"), "the killer, 'Zed', is not on the board")
+        self.refused(changed(decoy="Zed"), "the arrested person, 'Zed', is not on the board")
+
+    def test_a_riddle_clue_breaking_its_rules_is_refused(self):
+        page = (R("page", "is", "Holly", False),) + HAND_RULES[1:]
+        self.refused(changed(rules=page), "rule 1 points a riddle at the killer's page; a riddle clue is about the killer's line, or who is next to or near the killer")
+        self.refused(changed(rules=(R("near", "is", "Michael", False),) + HAND_RULES[1:]),
+                     "rule 1 is about the arrested person, whose riddle only the arrest prints")
+
+    def test_parts_of_the_wrong_kind_are_refused(self):
+        self.refused(HAND_RULES, "case must be a clues.Case, got tuple")
+        self.refused(changed(board=list(SMALL.names)), "the board must be an engine.Board, got list")
+        self.refused(changed(rules=list(HAND_RULES)), "the rules must be a tuple of engine.Rule, got list")
+        self.refused(changed(rules=HAND_RULES[:3] + (["name", "is", "Michael", False],)), "the rules must be a tuple of engine.Rule, got list in it")
+        for what, field in (("killer", "killer"), ("victim", "victim"), ("arrested person", "decoy")):
+            self.refused(changed(**{field: 5}), f"the {what} must be a name, got int")
+        for seed in (-1, True, "0"):
+            got = seed if type(seed) is int else type(seed).__name__
+            self.refused(changed(seed=seed), f"the seed must be a whole number 0 or more, got {got}")
+        for riddles in ([("Amber", AMBER)], (("Amber", "the light"),), (("Amber",),), ((5, AMBER),), (["Amber", AMBER],)):
+            self.refused(changed(riddles=riddles), "the riddles must be a tuple of (name, wording.Riddle) pairs")
 
 
 if __name__ == "__main__":

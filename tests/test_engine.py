@@ -1788,11 +1788,15 @@ WAYS_IN = [
       (None, "list or nothing", "names must be a list of names", "type")]),
     ("candidates", clues.candidates, [(BOARD, "none of these", "board must be an engine.Board", "type"),
                                       (["Ruth"], "list", "named people must be a list or a tuple", "value")]),
+    # The case of the worked example, with Ruth as its victim
+    ("prove", clues.prove, [(clues.Case(BOARD, tuple(CASE), "Maxwell", "Ruth", "Michael",
+                                        (("Ruth", wording.Riddle("the gleaner in the fields")), ("Michael", wording.Riddle(RIDDLE))), 0),
+                             "none of these", "case must be a clues.Case", "type")]),
 ]
 # Public, and taking what they are given as the ways in made it: they check little (REVIEW.md).
 HELPERS = {"matches", "holds", "letters", "Board.index", "Board.cells"}
 # Records the package makes and hands out.
-RECORDS = {"Audit", "Riddle", "Setup"}
+RECORDS = {"Audit", "Riddle", "Setup", "Case"}
 # A riddle table in memory has its problems listed, not raised (REVIEW.md): test_a_table_of_the_wrong_kind_is_listed_not_raised.
 LISTED = {"check_riddles"}
 # Every module of the package, found in its folder, so a new module is held to a row for each public name without being listed.
@@ -1861,7 +1865,7 @@ class WrongKinds(unittest.TestCase):
         self.assertEqual(public_callables(wording), {"Riddle", "arrest", "check_riddles", "counts_for", "letters", "load_riddles",
                                                      "riddles_for", "sentence", "name_problem", "fold"})
         self.assertEqual(public_callables(builder), {"load_names", "near_twins", "build_board", "Setup"})
-        self.assertEqual(public_callables(clues), {"candidates"})
+        self.assertEqual(public_callables(clues), {"candidates", "prove", "Case"})
 
     def test_the_copies_mutmut_makes_are_not_ways_in(self):
         # mutmut, which the mutation job runs, puts each mutant of a function beside it, under a name with "__mutmut_" in it

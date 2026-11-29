@@ -15,8 +15,9 @@ its random() alone (builder._below), and every score is a whole number, so a see
 the same clues on every Python and every machine.
 """
 import string
+from dataclasses import dataclass
 
-from . import builder, engine
+from . import builder, engine, wording
 
 # Compound letter sets: crime words of three to five letters, none with a letter twice
 CRIME_WORDS = ("RIP", "GUN", "AXE", "SPY", "COP", "DNA", "FBI", "JAIL", "HELP", "CLUE", "STAB", "TRAP", "ROPE",
@@ -115,3 +116,132 @@ def _walk(setup, rules, masks, k, rng, *, riddles=(1, 2)):
         said += rule.match == "is"
         words += rule.match != "is" and len(rule.value) > 1
     return chosen
+
+
+@dataclass(frozen=True)
+class Case:
+    """A chapter's case. `rules` are in printed order: the clues, then the note, Rule("name", "is", decoy, False).
+    `riddles` holds (name, wording.Riddle) for the victim, the arrested person (`decoy`), then each person a clue is
+    about who is not one of those two, in the order of the clues. Every name is on `board`. A record cannot be
+    changed once made; make_case hands over only a case that prove passed."""
+    board: engine.Board
+    rules: tuple
+    killer: str
+    victim: str
+    decoy: str
+    riddles: tuple
+    seed: int
+
+
+def _kind(given):
+    """The name of what came, for a message: its type's name, never the value."""
+    return type(given).__name__
+
+
+def _printed(what, rule, riddle):
+    """wording.sentence(rule, riddle), or a ValueError that starts with `what`."""
+    try:
+        return wording.sentence(rule, riddle)
+    except ValueError as error:
+        raise ValueError(f"{what} cannot be printed: {error}") from error
+
+
+def prove(case):
+    """The case, if the engine and the wording prove it; else a ValueError naming the first thing that fails.
+
+    What is proved, with engine.audit, engine.decoys and engine.survivors, never with the walk's own reckoning: exactly
+    one suspect, the killer, fits every rule, and no rule can be dropped; the note is the last rule and the only one,
+    and the person it strikes is the arrested person, who fits every clue; with the victim struck, as a solver strikes
+    them for free, every clue is still needed; the victim is on the board and is neither the killer nor the arrested
+    person. Each riddle clue is about the killer's line, or who is next to or near the killer, and never about the
+    arrested person. And with wording: each person a clue is about has a riddle, the riddles come in the order Case
+    gives, every rule prints (wording.sentence), and so do the arrest (wording.arrest) and the victim's riddle, neither
+    of which may hold the person's name, as no clue's riddle may.
+
+    Parts of the wrong kind are refused as well: a case that is not a Case, a board that is not an engine.Board, rules
+    that are not a tuple of engine.Rule, names that are not text, riddles that are not a tuple of (name,
+    wording.Riddle) pairs, and a seed that is not a whole number 0 or more.
+    """
+    if not isinstance(case, Case):
+        raise ValueError(f"case must be a clues.Case, got {_kind(case)}")
+    board, rules = case.board, case.rules
+    if not isinstance(board, engine.Board):
+        raise ValueError(f"the board must be an engine.Board, got {_kind(board)}")
+    if not isinstance(rules, tuple):
+        raise ValueError(f"the rules must be a tuple of engine.Rule, got {_kind(rules)}")
+    for rule in rules:
+        if not isinstance(rule, engine.Rule):
+            raise ValueError(f"the rules must be a tuple of engine.Rule, got {_kind(rule)} in it")
+    if type(case.seed) is not int or case.seed < 0:
+        got = case.seed if type(case.seed) is int else _kind(case.seed)
+        raise ValueError(f"the seed must be a whole number 0 or more, got {got}")
+    at = {}
+    for what, name in (("killer", case.killer), ("victim", case.victim), ("arrested person", case.decoy)):
+        if not isinstance(name, str):
+            raise ValueError(f"the {what} must be a name, got {_kind(name)}")
+        if name.upper() not in board.upper:
+            raise ValueError(f"the {what}, {name!r}, is not on the board")
+        at[what] = board.index(name)
+    killer, victim, decoy = at["killer"], at["victim"], at["arrested person"]
+    if victim == killer:
+        raise ValueError("the victim is the killer")
+    if victim == decoy:
+        raise ValueError("the victim is the arrested person")
+    if decoy == killer:
+        raise ValueError("the arrested person is the killer")
+
+    notes = [number for number, rule in enumerate(rules, 1) if (rule.scope, rule.match, rule.positive) == ("name", "is", False)]
+    if len(notes) != 1:
+        raise ValueError(f"the case holds {len(notes)} notes; it must hold one, as its last rule")
+    if notes[0] != len(rules):
+        raise ValueError(f"the note is rule {notes[0]} of {len(rules)}; it must be the last")
+    told = rules[:-1]
+    for number, rule in enumerate(told, 1):
+        if rule.match == "is" and rule.scope not in RIDDLE_SCOPES:
+            raise ValueError(f"rule {number} points a riddle at the killer's {rule.scope}; a riddle clue is about the "
+                             "killer's line, or who is next to or near the killer")
+        if rule.match == "is" and rule.value.upper() == board.upper[decoy]:
+            raise ValueError(f"rule {number} is about the arrested person, whose riddle only the arrest prints")
+    report = engine.audit(rules, board)
+    if len(report.survivors) != 1:
+        raise ValueError(f"the case has {len(report.survivors)} answers; it must have one")
+    if report.killer != killer:
+        raise ValueError(f"the case's answer is {board.names[report.killer]!r}, not the killer {case.killer!r}")
+    if report.redundant:
+        raise ValueError(f"rule {report.redundant[0] + 1} can be dropped, and the case still has one answer")
+    struck = engine.decoys(rules, board, killer)
+    if struck != [decoy]:
+        raise ValueError(f"the note strikes {', '.join(repr(board.names[i]) for i in struck)}, "
+                         f"not the arrested person {case.decoy!r}")
+    free = engine.Rule("name", "is", board.names[victim], False)        # the victim, struck by the solver for free
+    for number in range(1, len(rules)):
+        if engine.survivors(rules[:number - 1] + rules[number:] + (free,), board) == [killer]:
+            raise ValueError(f"rule {number} is needed only to strike the victim, whom a solver strikes for free")
+
+    riddles = case.riddles
+    if not isinstance(riddles, tuple) or not all(
+            isinstance(pair, tuple) and len(pair) == 2 and isinstance(pair[0], str)
+            and isinstance(pair[1], wording.Riddle) for pair in riddles):
+        raise ValueError("the riddles must be a tuple of (name, wording.Riddle) pairs")
+    given = {name.upper(): riddle for name, riddle in riddles}
+    wanted = [board.names[victim], board.names[decoy]]
+    for number, rule in enumerate(told, 1):
+        if rule.match == "is":
+            if rule.value.upper() not in given:
+                raise ValueError(f"rule {number} is about {rule.value!r}, who has no riddle in the case")
+            if rule.value.upper() not in map(str.upper, wanted):
+                wanted.append(rule.value)
+    for what, name in (("victim", wanted[0]), ("arrested person", wanted[1])):
+        if name.upper() not in given:
+            raise ValueError(f"the {what}, {name!r}, has no riddle in the case")
+    if [name.upper() for name, _ in riddles] != [name.upper() for name in wanted]:
+        raise ValueError(f"the riddles must be for {', '.join(map(repr, wanted))}, in that order; "
+                         f"got {', '.join(repr(name) for name, _ in riddles)}")
+    for number, rule in enumerate(rules, 1):
+        _printed(f"rule {number}", rule, given[rule.value.upper()].text if rule.match == "is" and number < len(rules) else None)
+    arrested = given[board.upper[decoy]].text
+    # the arrest prints the riddle as sentence does, and sentence refuses one that holds the name as well
+    _printed("the arrest", engine.Rule("line", "is", board.names[decoy]), arrested)
+    wording.arrest(arrested)
+    _printed("the victim's riddle", engine.Rule("line", "is", board.names[victim]), given[board.upper[victim]].text)
+    return case
