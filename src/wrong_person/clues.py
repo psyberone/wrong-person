@@ -321,8 +321,9 @@ def make_case(table, seed, *, clues=5, riddles=(1, 2), shape=builder.CHAPTER_SHA
 
     A seed that is not a whole number 0 or more (True is not one), `clues` that is not a whole number 3 to 9, and
     `riddles` that is not such a pair are refused with a ValueError that starts by naming them; a board option is
-    refused as build_board refuses it, in its words. A quota the board's riddle people cannot meet, and a seed no case
-    comes from in the tries, end in a ValueError that says so. Never a best attempt: a case is only ever returned
+    refused as build_board refuses it, in its words. A board whose draw falls short (build_board's refusal of its own
+    seed's draw) is passed over, as a board on which no walk finishes is. A quota the board's riddle people cannot
+    meet, and a seed no case comes from in the tries, end in a ValueError that says so. Never a best attempt: a case is only ever returned
     proved.
     """
     if type(seed) is not int or seed < 0:
@@ -334,9 +335,16 @@ def make_case(table, seed, *, clues=5, riddles=(1, 2), shape=builder.CHAPTER_SHA
     low, high = _quota(riddles, clues)
     rng = random.Random(seed)
     for _ in range(BOARDS):
-        setup = builder.build_board(table, builder._below(rng, 1 << 32), shape=shape, place=place, level=level,
-                                    include=include, exclude=exclude, killer=killer, killer_initial=killer_initial,
-                                    names=names)
+        drawn = builder._below(rng, 1 << 32)
+        try:
+            setup = builder.build_board(table, drawn, shape=shape, place=place, level=level, include=include,
+                                        exclude=exclude, killer=killer, killer_initial=killer_initial, names=names)
+        except ValueError as error:
+            # build_board refuses a draw that falls short in words that open with the seed it was given, a seed no
+            # caller sees: that board is passed over, and the next is drawn. Every other refusal is passed on as it is.
+            if str(error).startswith(f"seed {drawn}'s draw found only "):
+                continue
+            raise
         board, said = setup.board, dict(setup.riddles)
         named = [name for name, _ in setup.riddles if name != setup.decoy]
         if low > len(named):            # no two clues share a match and its letters: one riddle clue a person at most

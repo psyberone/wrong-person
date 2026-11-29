@@ -573,6 +573,42 @@ class MakeCase(unittest.TestCase):
                 builder.build_board(shipped_table(), 0, **option)
             self.refused(str(built.exception), shipped_table(), 1, **option)
 
+    def test_a_board_whose_draw_falls_short_is_passed_over(self):
+        # seven people, of whom Mark is a near-twin of Marks and of Mart: some draws find only five who can share a board
+        people = ("Mark", "Marks", "Mart", "Holly", "Simon", "Dennis", "Linda")
+        table = {name: [wording.Riddle(f"the one known as person {at}")] for at, name in enumerate(people)}
+        seeds, real = [], builder.build_board
+
+        def counted(table, seed, **options):
+            seeds.append(seed)
+            return real(table, seed, **options)
+        with mock.patch.object(builder, "build_board", counted):
+            case = clues.make_case(table, 0)
+        self.assertGreater(len(seeds), 1)
+        with self.assertRaises(ValueError) as short:
+            real(table, seeds[0])
+        self.assertTrue(str(short.exception).startswith(f"seed {seeds[0]}'s draw found only 5 of the 6 people"))
+        self.assertEqual(case.board, real(table, seeds[-1]).board)
+        made = again(case)
+        self.assertIs(clues.prove(made), made)
+        # Ann, Anna, Anne and Anny are near-twins of each other: every draw finds at most four of the six people needed,
+        # so every board falls short, and the plain error names the caller's seed
+        twins = {name: [wording.Riddle(f"the one known as person {at}")]
+                 for at, name in enumerate(("Ann", "Anna", "Anne", "Anny", "Bob", "Cal", "Dee"))}
+        seeds.clear()
+        with mock.patch.object(builder, "build_board", counted):
+            self.refused("seed 0: no case was found on 30 boards with 200 walks on each", twins, 0)
+        self.assertEqual(len(seeds), 30)
+        # anything else build_board refuses is refused at once, in its words
+        for option, words in (({"level": "tricky"}, "level must be 'easy', 'medium' or 'hard', got 'tricky'"),
+                              ({"names": ["Ann"] * 3}, None)):
+            seeds.clear()
+            with mock.patch.object(builder, "build_board", counted), self.assertRaises(ValueError) as refused:
+                clues.make_case(table, 0, **option)
+            self.assertEqual(len(seeds), 1, option)
+            if words is not None:
+                self.assertEqual(str(refused.exception), words)
+
     def test_no_case_ends_in_a_plain_error(self):
         # a board of eight holds five people besides the killer, the arrested person and the victim: six clues cannot each
         # strike a witness of their own (the walk's five riddle clues, owed first, end each walk early: 3 s on a loaded Mac)
