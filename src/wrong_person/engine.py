@@ -64,6 +64,43 @@ class Rule:
         return cls(*item)
 
 
+_TEXT = (str, bytes, bytearray)        # walked, these give letters or numbers, never names or rules
+
+
+def _kind(given):
+    """The name of what came, for a message: its type's name, never the value."""
+    return type(given).__name__
+
+
+def _walkable(given):
+    """Can this be walked as a list of things? Text cannot: it is one thing."""
+    if isinstance(given, _TEXT):
+        return False
+    try:
+        iter(given)
+    except TypeError:
+        return False
+    return True
+
+
+def _board(board):
+    """The board, if it is an engine.Board, or a ValueError."""
+    if not isinstance(board, Board):
+        raise ValueError(f"board must be an engine.Board, got {_kind(board)}")
+    return board
+
+
+def _rules(rules):
+    """The rules as a list, each an engine.Rule, or a ValueError. A generator is walked once."""
+    if not _walkable(rules):
+        raise ValueError(f"rules must be a list of engine.Rule, got {_kind(rules)}")
+    rules = list(rules)
+    for rule in rules:
+        if not isinstance(rule, Rule):
+            raise ValueError(f"rules must be engine.Rule, got {_kind(rule)}")
+    return rules
+
+
 def _sizes(shape):
     """A shape as four positive whole numbers, or a ValueError that shows what came instead."""
     try:
@@ -85,6 +122,8 @@ class Board:
     """
 
     def __init__(self, names, shape):
+        if not _walkable(names):
+            raise ValueError(f"names must be a list of names, not {_kind(names)}")
         names, shape = tuple(names), _sizes(shape)
         chapters, pages, lines, per_line = shape
         if len(names) != chapters * pages * lines * per_line:
@@ -154,8 +193,17 @@ def holds(rule, board, i):
 
 
 def survivors(rules, board):
-    """Every suspect who satisfies all the rules, in board order."""
-    rules = list(rules)             # a generator would be used up on the first suspect
+    """Every suspect who satisfies all the rules, in board order.
+
+    The rules may come in a list, a tuple or a generator, each an engine.Rule; anything
+    else, and a board that is not an engine.Board, is refused with a ValueError. So for
+    audit, decoys and case_to_json.
+    """
+    return _alive(_rules(rules), _board(board))
+
+
+def _alive(rules, board):
+    """survivors, for rules in a list and a board already checked."""
     return [i for i in range(len(board)) if all(holds(r, board, i) for r in rules)]
 
 
@@ -172,11 +220,11 @@ class Audit:
 
 
 def audit(rules, board):
-    """Check a case: who survives, and which rules (if any) do no work."""
-    rules = list(rules)
-    alive = survivors(rules, board)
+    """Check a case: who survives, and which rules (if any) do no work. Refuses what survivors refuses."""
+    rules, board = _rules(rules), _board(board)
+    alive = _alive(rules, board)
     redundant = tuple(k for k in range(len(rules))
-                      if survivors(rules[:k] + rules[k + 1:], board) == alive)
+                      if _alive(rules[:k] + rules[k + 1:], board) == alive)
     return Audit(tuple(alive), redundant)
 
 
@@ -184,9 +232,13 @@ def decoys(rules, board, killer):
     """Suspects other than the killer who fit every rule except the last one.
 
     A case "ends on a decoy" when this is exactly one person and the last rule
-    is Rule("name", "is", <that person>, positive=False).
+    is Rule("name", "is", <that person>, positive=False). Refuses what survivors
+    refuses, and a killer that is not a whole number (True is not one here).
     """
-    return [i for i in survivors(list(rules)[:-1], board) if i != killer]
+    rules, board = _rules(rules), _board(board)
+    if type(killer) is not int:
+        raise ValueError(f"killer must be a whole number, got {_kind(killer)}")
+    return [i for i in _alive(rules[:-1], board) if i != killer]
 
 
 def rule_space(board, letter_sets, named=()):
@@ -208,8 +260,8 @@ def rule_space(board, letter_sets, named=()):
 
     `board` is read only to see that each named person is on it. Everything is
     checked before the space is built, so what is wrong is refused at the call,
-    with a ValueError for the first thing wrong: letter sets, and then named
-    people, that are not a list or a tuple (one piece of text is neither); each
+    with a ValueError for the first thing wrong: a board that is not an
+    engine.Board; letter sets, and then named people, that are not a list or a tuple (one piece of text is neither); each
     letter set in turn, if Rule refuses it; each name in turn, if Rule refuses
     it or it is not on the board. What is given twice is not noticed: its rules
     come out twice. A kind of list or of tuple (a named tuple, say) is taken as
@@ -220,6 +272,7 @@ def rule_space(board, letter_sets, named=()):
     after that works from the copy. So the rules are made from what was checked,
     whatever becomes of the caller's list meanwhile.
     """
+    _board(board)
     for what, given in (("letter sets", letter_sets), ("named people", named)):
         if not isinstance(given, (list, tuple)):
             raise ValueError(f"{what} must be a list or a tuple, got {given!r}")
@@ -247,7 +300,8 @@ def rule_space(board, letter_sets, named=()):
 
 def case_to_json(board, rules):
     """A case as JSON text: an object with shape, names and rules, each a list.
-    A rule is saved as [scope, match, value, positive]."""
+    A rule is saved as [scope, match, value, positive]. Refuses what survivors refuses."""
+    board, rules = _board(board), _rules(rules)
     return json.dumps({"shape": list(board.shape), "names": list(board.names),
                        "rules": [r.to_list() for r in rules]}, indent=1)
 
@@ -255,11 +309,14 @@ def case_to_json(board, rules):
 def case_from_json(text):
     """Read a case that case_to_json wrote -> (Board, [Rule, ...]).
 
-    Other keys in the object are left alone, whatever they hold. Text that is
+    The text may be a str or UTF-8 bytes; anything else is refused with a
+    ValueError. Other keys in the object are left alone, whatever they hold. Text that is
     not a case, is nested too deeply to read, writes one of its own keys twice,
     or holds a board or a rule that would be refused anyway, is refused with a
     ValueError.
     """
+    if not isinstance(text, (str, bytes, bytearray)):
+        raise ValueError(f"a saved case must be text, got {_kind(text)}")
     outermost = []
 
     def remember(pairs):

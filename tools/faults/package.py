@@ -158,12 +158,21 @@ against its own fixes: one for each case added to a test, and one for each
 check the fixes brought. E271, E274, E275 and E277 were written again for one
 of the fixes, which finds the words of a riddle by Unicode 3.2's tables: the
 words they replace changed.
+
+E309 and on came with the change that makes every public way into the package
+refuse input of the wrong kind with a ValueError that names the kind (issue
+#37), and with the board builder (issue #10). They carry the tag `u10` for the
+work unit. The AI coding assistant planted them against its own change: one or
+more for each check the change brings and for each message it gives. E053,
+E054, E055, E076, E100 and E113 were written again for the same change: the
+lines they replace changed, and each now plants the same fault in the new ones.
 """
 
 E, W, R, J, T = ("src/wrong_person/engine.py", "src/wrong_person/wording.py", "README.md",
                  "src/wrong_person/riddles.json", "tests/test_readme.py")
 RS = "test_engine.TheRuleSpace."
 RR = "test_engine.RiddleRecords."
+WK = "test_engine.WrongKinds."
 
 FAULTS = [
     # ---- behaviour that was right but unpinned
@@ -340,13 +349,14 @@ FAULTS = [
     # ---- the engine
     ("E053 [G3-1] survivors does not copy its rules",
      "test_engine.WholeCase.test_rules_may_arrive_one_at_a_time", [
-        (E, "    rules = list(rules)             # a generator would be used up on the first suspect\n", "")]),
+        (E, "    return _alive(_rules(rules), _board(board))", "    _rules(rules)\n    return _alive(rules, _board(board))")]),
     ("E054 [G3-M1] audit does not copy its rules",
      "test_engine.WholeCase.test_rules_may_arrive_one_at_a_time",
-     [(E, "    rules = list(rules)\n    alive", "    alive")]),
+     [(E, "    rules, board = _rules(rules), _board(board)\n    alive", "    _rules(rules)\n    board = _board(board)\n    alive")]),
     ("E055 [G3-M2] decoys does not copy its rules",
      "test_engine.WholeCase.test_rules_may_arrive_one_at_a_time",
-     [(E, "survivors(list(rules)[:-1], board)", "survivors(rules[:-1], board)")]),
+     [(E, "    rules, board = _rules(rules), _board(board)\n    if type(killer)",
+       "    _rules(rules)\n    board = _board(board)\n    if type(killer)")]),
     ("E056 [G3-4] the shape is not checked",
      "test_engine.Geometry.test_a_shape_is_four_positive_whole_numbers", [
         (E, '    if len(sizes) != 4 or not all(type(size) is int and size > 0 for size in sizes):\n'
@@ -419,7 +429,8 @@ FAULTS = [
         (E, "        if not isinstance(self.positive, bool):", '        if self.match != "is" and not isinstance(self.positive, bool):')]),
     ("E076 [G2w-N1d] audit copies its rules after they are used up",
      "test_engine.WholeCase.test_rules_may_arrive_one_at_a_time", [
-        (E, "    rules = list(rules)\n    alive = survivors(rules, board)", "    alive = survivors(rules, board)\n    rules = list(rules)")]),
+        (E, "    rules, board = _rules(rules), _board(board)\n    alive = _alive(rules, board)",
+            "    alive = survivors(rules, board)\n    rules, board = _rules(rules), _board(board)")]),
     ("E077 [G2w-N1e] the name check counts digits and underscores as letters",
      "test_engine.Wording.test_a_riddle_gives_the_name_away_whatever_touches_it",
      [(W, 'r"[^\\W\\d_]+", _plain(riddle)', 'r"\\w+", _plain(riddle)')]),
@@ -503,16 +514,16 @@ FAULTS = [
      [(E, "        for name in named:\n", "        for name in set(named):\n")]),
     ("E100 [G4w-K68] decoys come back in the hash order of their names",
      "test_engine.Properties.test_same_inputs_same_answer_in_every_run", [
-        (E, "    return [i for i in survivors(list(rules)[:-1], board) if i != killer]",
-            "    found = [i for i in survivors(list(rules)[:-1], board) if i != killer]\n"
+        (E, "    return [i for i in _alive(rules[:-1], board) if i != killer]",
+            "    found = [i for i in _alive(rules[:-1], board) if i != killer]\n"
             "    return sorted(found, key=lambda i: hash(board.names[i]))")]),
     ("E112 [G4f-D1] named people are walked in the order of the alphabet",
      "test_engine.Semantics.test_named_people_come_in_the_order_given",
      [(E, "        for name in named:\n", "        for name in sorted(named):\n")]),
     ("E113 [G4f-D2] decoys come back last first",
      "test_engine.WholeCase.test_decoys_come_back_in_board_order", [
-        (E, "    return [i for i in survivors(list(rules)[:-1], board) if i != killer]",
-            "    return [i for i in survivors(list(rules)[:-1], board) if i != killer][::-1]")]),
+        (E, "    return [i for i in _alive(rules[:-1], board) if i != killer]",
+            "    return [i for i in _alive(rules[:-1], board) if i != killer][::-1]")]),
     # K38 as the reviewer planted it (True refused as a size) is what the code now does, by the
     # owner's ruling on S13; its opposite is below. K57 (a saved case that is not text at all
     # becomes a ValueError) and K58 are accepted under S18 and are not planted.
@@ -1209,4 +1220,89 @@ FAULTS = [
      RR + "test_a_character_whose_letter_status_changed_since_unicode_3_2_is_read_by_3_2",
      [(W, 'char if unicodedata.ucd_3_2_0.category(char)[0] == "L" else',
        'char if char.isalpha() and unicodedata.ucd_3_2_0.category(char) != "Cn" else')]),
+    # ---- work unit 10: the wrong kind refused at every way in (#37)
+    ("E309 [u10] a board takes one piece of text as its names, one letter each",
+     WK + "test_a_board_refuses_text_as_its_names",
+     [(E, '        if not _walkable(names):\n            raise ValueError(f"names must be a list of names', '        if False:\n            raise ValueError(f"names must be a list of names')]),
+    ("E310 [u10] bytes are walked as names, and refused only as names that are not letters",
+     WK + "test_a_board_refuses_text_as_its_names",
+     [(E, '_TEXT = (str, bytes, bytearray)', '_TEXT = (str,)')]),
+    ("E311 [u10] a board refusing its names quotes them, not their kind",
+     WK + "test_a_board_refuses_text_as_its_names",
+     [(E, 'names must be a list of names, not {_kind(names)}', 'names must be a list of names, not {names!r}')]),
+    ("E312 [u10] a board of the wrong kind is not refused",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(E, '    if not isinstance(board, Board):\n', '    if False:\n')]),
+    ("E313 [u10] rules that cannot be walked are not refused",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(E, '    if not _walkable(rules):\n', '    if False:\n')]),
+    ("E314 [u10] a rule that is not an engine.Rule is not refused",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(E, '        if not isinstance(rule, Rule):\n', '        if False:\n')]),
+    ("E315 [u10] a rule of the wrong kind is quoted, not named by its kind",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(E, 'rules must be engine.Rule, got {_kind(rule)}', 'rules must be engine.Rule, got {rule!r}')]),
+    ("E316 [u10] decoys does not check its killer",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(E, '    if type(killer) is not int:\n', '    if False:\n')]),
+    ("E317 [u10] decoys takes True as a killer",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(E, '    if type(killer) is not int:\n', '    if not isinstance(killer, int):\n')]),
+    ("E318 [u10] rule_space does not check its board",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(E, '    _board(board)\n    for what, given', '    for what, given')]),
+    ("E319 [u10] survivors does not check its board",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(E, 'return _alive(_rules(rules), _board(board))', 'return _alive(_rules(rules), board)')]),
+    ("E320 [u10] audit does not check its board",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(E, '    rules, board = _rules(rules), _board(board)\n    alive', '    rules = _rules(rules)\n    alive')]),
+    ("E321 [u10] decoys does not check its board",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(E, '    rules, board = _rules(rules), _board(board)\n    if type(killer)', '    rules = _rules(rules)\n    if type(killer)')]),
+    ("E322 [u10] decoys does not check its rules",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(E, '    rules, board = _rules(rules), _board(board)\n    if type(killer)', '    rules, board = list(rules), _board(board)\n    if type(killer)')]),
+    ("E323 [u10] survivors does not check its rules",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(E, 'return _alive(_rules(rules), _board(board))', 'return _alive(list(rules), _board(board))')]),
+    ("E324 [u10] audit does not check its rules",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(E, '    rules, board = _rules(rules), _board(board)\n    alive', '    rules, board = list(rules), _board(board)\n    alive')]),
+    ("E325 [u10] case_to_json does not check its board",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(E, '    board, rules = _board(board), _rules(rules)\n', '    rules = _rules(rules)\n')]),
+    ("E326 [u10] case_to_json does not check its rules",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(E, '    board, rules = _board(board), _rules(rules)\n', '    board = _board(board)\n')]),
+    ("E327 [u10] a saved case that is not text is not refused",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(E, '    if not isinstance(text, (str, bytes, bytearray)):\n', '    if False:\n')]),
+    ("E328 [u10] a saved case that is not text is quoted, not named by its kind",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(E, 'a saved case must be text, got {_kind(text)}', 'a saved case must be text, got {text!r}')]),
+    ("E329 [u10] a new public function joins the engine with no row in the table of ways in",
+     WK + "test_every_public_name_has_a_row_or_is_a_helper",
+     [(E, 'def matches(match, value, name):', 'def peek(board, i):\n    return board.names[i]\n\n\ndef matches(match, value, name):')]),
+    ("E330 [u10] rules are refused when they come as a generator",
+     WK + "test_rules_may_still_come_as_a_generator",
+     [(E, '    if not _walkable(rules):\n', '    if not isinstance(rules, (list, tuple)):\n')]),
+    ("E331 [u10] text is taken as something that can be walked",
+     WK + "test_a_board_refuses_text_as_its_names",
+     [(E, '    if isinstance(given, _TEXT):\n        return False\n', '')]),
+    ("E332 [u10] a board of the wrong kind is quoted, not named by its kind",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(E, 'board must be an engine.Board, got {_kind(board)}', 'board must be an engine.Board, got {board!r}')]),
+    ("E333 [u10] a killer of the wrong kind is quoted, not named by its kind",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(E, 'killer must be a whole number, got {_kind(killer)}', 'killer must be a whole number, got {killer!r}')]),
+    ("E334 [u10] rules that cannot be walked are quoted, not named by their kind",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(E, 'rules must be a list of engine.Rule, got {_kind(rules)}', 'rules must be a list of engine.Rule, got {rules!r}')]),
+    ("E335 [u10] the kind named in a message is the value itself",
+     WK + "test_a_board_refuses_text_as_its_names",
+     [(E, '    return type(given).__name__\n', '    return repr(given)\n')]),
+    ("E336 [u10] anything is taken as something that can be walked, so a number reaches tuple()",
+     WK + "test_a_board_refuses_text_as_its_names",
+     [(E, '    try:\n        iter(given)\n    except TypeError:\n        return False\n    return True\n', '    return True\n')]),
 ]
