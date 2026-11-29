@@ -110,15 +110,19 @@ Comes in, from the program that calls it:
 Apart from those five helpers, what is wrong in what these are given is refused
 with a `ValueError` that says what is wrong, or, for a riddle table in memory,
 listed by `wording.check_riddles`. That holds for something of the wrong kind
-altogether too, such as a number where a list of names belongs: the message says
-what was wanted and names the kind that came, without quoting it. A riddle or
+altogether too, such as a number where a list of names belongs, or a set or a
+dict where a list belongs, since their order is not fixed: the message says what
+was wanted and names the kind that came. Messages the package gave before these
+checks keep their words, and some of them quote what they refuse, as the list of
+what goes out says. A riddle or
 name pool file that cannot be opened raises Python's `OSError`. The five helpers
 check little, and much of what they cannot use meets one of Python's own errors.
 The engine's other functions that take a board or rules, such as
 `engine.survivors` and `engine.audit`, check once that they are an `engine.Board`
 and `engine.Rule` records, and take them as the calls above made them. Of the two
 that also take a suspect's number, `engine.decoys` checks that it is a whole
-number and `engine.holds` does not check it. In the same way, `wording.counts_for`
+number from 0 to one less than the board's size, and `engine.holds` does not
+check it. In the same way, `wording.counts_for`
 and `wording.riddles_for` check that each riddle is a `wording.Riddle`, and take
 it as `wording.load_riddles` made it.
 
@@ -132,11 +136,14 @@ Goes out, to the program that calls it:
   the package does not refuse
   ([#41](https://github.com/psyberone/wrong-person/issues/41));
 - a case as JSON text, in plain ASCII: `engine.case_to_json`;
-- a chapter as a record that cannot be changed, a `builder.Setup`, from
-  `builder.build_board`: its board, its killer, its victim, the person arrested
-  and each person named by riddle with the riddle drawn for them, every name
-  without accents. The same seed and choices give the same chapter on every
-  supported Python;
+- a chapter as a record, a `builder.Setup`, from `builder.build_board`: its
+  board, its killer, its victim, the person arrested and each person named by
+  riddle with the riddle drawn for them, every name without accents. Its fields
+  cannot be set again, and its board, an `engine.Board`, holds its names, shape
+  and tables as tuples, so it cannot be changed in place either. Two boards with
+  the same names in the same order and the same shape are equal, and so two
+  chapters built alike are equal. The same seed and choices give the same chapter
+  on every supported Python;
 - a name pool as a tuple of names without accents, from `builder.load_names`;
 - riddles as records that cannot be changed, from `wording.load_riddles` and
   `wording.riddles_for`, and whether a riddle counts for a code, from

@@ -141,12 +141,16 @@ def build_board(table, seed, *, shape=CHAPTER_SHAPE, place="US", level="easy",
     (load_names() when None). Names in `include` go on the board as ordinary suspects,
     names in `exclude` stay off it, `killer` names the killer (an ordinary suspect too),
     and `killer_initial`, one letter, has the killer drawn among names starting with it.
-    A supplied name wins: a person named by riddle who is that name or its near-twin, or
-    a riddle that keeps it off, is not used. Every name is taken with its accents off.
+    A name supplied to be on the board (included, or the killer) wins: a person named by
+    riddle who is that name or its near-twin, or a riddle that keeps it off, is not used.
+    An excluded name is only kept off: no person of that name is drawn, and nothing else
+    gives way to it. Every name is taken with its accents off. `seed` is a whole number,
+    0 or more.
 
     The victim is drawn among people with a riddle that may name a victim, then the
     arrested person and the extras; a person who is a near-twin of, or kept off by,
-    anyone drawn, or whose riddle keeps off anyone drawn, is passed over. The rest of
+    anyone drawn, or whose riddle keeps off anyone drawn, is passed over. The draw does
+    not search: a seed whose draw falls short is refused, and another seed may build. The rest of
     the board is filled from the pool, less every name used, excluded, kept off by a
     drawn riddle, or a near-twin of a person named by riddle; then all are shuffled.
     The killer is never a person named by riddle.
@@ -154,8 +158,9 @@ def build_board(table, seed, *, shape=CHAPTER_SHAPE, place="US", level="easy",
     Anything of the wrong kind or out of range is refused with a ValueError that starts
     by naming it, and so are a pool or a table with too few names to fill the board.
     """
-    if type(seed) is not int:
-        raise ValueError(f"seed must be a whole number, got {_kind(seed)}")
+    if type(seed) is not int or seed < 0:       # Random(-1) is Random(1): a negative seed would repeat its positive's board
+        got = seed if type(seed) is int else _kind(seed)
+        raise ValueError(f"seed must be a whole number 0 or more, got {got}")
     shape = engine._sizes(shape)
     if not isinstance(place, str):
         raise ValueError(f"place must be text, got {_kind(place)}")
@@ -213,12 +218,13 @@ def build_board(table, seed, *, shape=CHAPTER_SHAPE, place="US", level="easy",
         rule = wording.name_problem(name)
         if rule is not None:
             raise ValueError(f"the riddle table: {name!r} {rule}")
-    taken = {_plain(name) for name in supplied + exclude}
+    on_board = {_plain(name) for name in supplied}      # a riddle may not keep these off; an excluded name is off anyway
+    taken = on_board | {_plain(name) for name in exclude}
     allowed = wording.LEVELS[:wording.LEVELS.index(level) + 1]
     people = []
     for name in sorted(counted, key=_plain):
         usable = [riddle for riddle in counted[name] if riddle.level in allowed
-                  and not any(_plain(off) in taken for off in riddle.keep_off)]
+                  and not any(_plain(off) in on_board for off in riddle.keep_off)]
         if usable and _plain(name) not in taken and not any(near_twins(name, given) for given in supplied):
             people.append((wording.fold(name), usable))
     if len(people) < riddled:
@@ -233,8 +239,8 @@ def build_board(table, seed, *, shape=CHAPTER_SHAPE, place="US", level="easy",
     drawn = [(name, usable[_below(rng, len(usable))])]
     while len(drawn) < riddled:
         if not people:
-            raise ValueError(f"the riddle table has too few people for {place} at {level} who can share a board: "
-                             f"{len(drawn)} of {riddled} drawn")
+            raise ValueError(f"seed {seed}'s draw found only {len(drawn)} of the {riddled} people needed from the riddle "
+                             f"table for {place} at {level} who can share a board; another seed may build one")
         name, usable = people.pop(_below(rng, len(people)))
         riddle = usable[_below(rng, len(usable))]
         if not any(near_twins(name, other) or _plain(name) in map(_plain, chosen.keep_off)

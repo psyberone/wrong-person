@@ -65,6 +65,8 @@ class Rule:
 
 
 _TEXT = (str, bytes, bytearray)        # walked, these give letters or numbers, never names or rules
+# Collections in no fixed order: a set's order changes with Python's hash seed, so walked they could give another board.
+_UNORDERED = (set, frozenset, dict, type({}.keys()), type({}.values()), type({}.items()))
 
 
 def _kind(given):
@@ -73,8 +75,9 @@ def _kind(given):
 
 
 def _walkable(given):
-    """Can this be walked as a list of things? Text cannot: it is one thing."""
-    if isinstance(given, _TEXT):
+    """Can this be walked as a list of things, in a fixed order? Text cannot: it is one thing.
+    Nor can a set, a dict or a dict's view: their order is not fixed."""
+    if isinstance(given, _TEXT + _UNORDERED):
         return False
     try:
         iter(given)
@@ -163,6 +166,15 @@ class Board:
     def __len__(self):
         return len(self.names)
 
+    def __eq__(self, other):
+        """Two boards are equal when they hold the same names in the same order, in the same shape."""
+        if not isinstance(other, Board):
+            return NotImplemented
+        return (self.names, self.shape) == (other.names, other.shape)
+
+    def __hash__(self):
+        return hash((self.names, self.shape))
+
     def index(self, name):
         return self.upper.index(name.upper())
 
@@ -233,11 +245,14 @@ def decoys(rules, board, killer):
 
     A case "ends on a decoy" when this is exactly one person and the last rule
     is Rule("name", "is", <that person>, positive=False). Refuses what survivors
-    refuses, and a killer that is not a whole number (True is not one here).
+    refuses, a killer that is not a whole number (True is not one here), and one
+    that is not a suspect's number on the board, 0 to one less than its size.
     """
     rules, board = _rules(rules), _board(board)
     if type(killer) is not int:
         raise ValueError(f"killer must be a whole number, got {_kind(killer)}")
+    if not 0 <= killer < len(board.names):
+        raise ValueError(f"killer must be from 0 to {len(board.names) - 1}, got {killer}")
     return [i for i in _alive(rules[:-1], board) if i != killer]
 
 

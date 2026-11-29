@@ -1,10 +1,12 @@
 """Run from the repository root:  PYTHONPATH=src python3 -m unittest discover -s tests -v"""
 import collections
 import dataclasses
+import importlib
 import inspect
 import itertools
 import json
 import os
+import pkgutil
 import random
 import subprocess
 import sys
@@ -15,6 +17,7 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
+import wrong_person
 from wrong_person import builder
 from wrong_person import engine as e
 from wrong_person import wording
@@ -1713,10 +1716,14 @@ class RiddleRecords(unittest.TestCase):
 
 # One value of each kind. A way in is handed each, in each place, that is not of the kind the place takes.
 WRONG = (None, 5, 2.5, True, b"Ab", object(), "Ab", [], {})
+# Collections in no fixed order: where the order of what is given reaches what comes out, they are the wrong kind too.
+UNORDERED = (set(), frozenset(), {"Ab"}, frozenset({"Ab"}), {"Ab": 1}, {}.keys(), {}.values(), {}.items(),
+             {"Ab": 1}.keys(), {"Ab": 1}.values(), {"Ab": 1}.items())
+WRONG += UNORDERED
 # What each place takes, as a test of one of the values above.
 KINDS = {
-    "walked": lambda value: isinstance(value, (list, dict)),        # anything that can be walked and is not text
-    "rules": lambda value: isinstance(value, (list, dict)),         # the same, and each thing in it an engine.Rule
+    "walked": lambda value: isinstance(value, list),                # anything walked in order that is not text
+    "rules": lambda value: isinstance(value, list),                 # the same, and each thing in it an engine.Rule
     "list": lambda value: isinstance(value, list),                  # a list or a tuple
     "text": lambda value: isinstance(value, str),
     "text or bytes": lambda value: isinstance(value, (str, bytes)),
@@ -1786,7 +1793,8 @@ HELPERS = {"matches", "holds", "letters", "Board.index", "Board.cells"}
 RECORDS = {"Audit", "Riddle", "Setup"}
 # A riddle table in memory has its problems listed, not raised (REVIEW.md): test_a_table_of_the_wrong_kind_is_listed_not_raised.
 LISTED = {"check_riddles"}
-MODULES = (e, wording, builder)
+# Every module of the package, found in its folder, so a new module is held to a row for each public name without being listed.
+MODULES = tuple(importlib.import_module(f"wrong_person.{found.name}") for found in pkgutil.iter_modules(wrong_person.__path__))
 
 
 def public_callables(module):
@@ -1842,6 +1850,7 @@ class WrongKinds(unittest.TestCase):
 
     def test_every_public_name_has_a_row_or_is_a_helper(self):
         named = {label for label, _, _ in WAYS_IN} | HELPERS | RECORDS | LISTED
+        self.assertLessEqual({e, wording, builder}, set(MODULES))
         for module in MODULES:
             self.assertLessEqual(public_callables(module), named, module.__name__)
         self.assertEqual(public_callables(e), {"Audit", "Board", "Board.cells", "Board.index", "Rule", "Rule.from_list",
@@ -1867,6 +1876,30 @@ class WrongKinds(unittest.TestCase):
             e.Board(5, (1, 1, 1, 2))
         self.assertEqual(str(refused.exception), "names must be a list of names, not int")
         self.assertEqual(e.Board(iter(["Ab", "Cd"]), (1, 1, 1, 2)).names, ("Ab", "Cd"))     # walked once, as before
+
+    def test_names_and_rules_in_no_fixed_order_are_refused(self):
+        # a set's order changes with Python's hash seed, so the same call could give another board or another case
+        for given in UNORDERED:
+            with self.subTest(given=given):
+                with self.assertRaises(ValueError) as refused:
+                    e.Board(given, (1, 1, 1, 2))
+                self.assertEqual(str(refused.exception), f"names must be a list of names, not {type(given).__name__}")
+                for call, args in ((e.survivors, (BOARD,)), (e.audit, (BOARD,)), (e.decoys, (BOARD, 1)),
+                                   (e.case_to_json, None)):
+                    with self.assertRaises(ValueError) as refused:
+                        call(BOARD, given) if args is None else call(given, *args)
+                    self.assertEqual(str(refused.exception), f"rules must be a list of engine.Rule, got {type(given).__name__}")
+        self.assertEqual(e.Board(("Ab", "Cd"), (1, 1, 1, 2)).names, ("Ab", "Cd"))
+        self.assertEqual(e.survivors(tuple(CASE), BOARD), e.survivors(CASE, BOARD))
+
+    def test_decoys_refuses_a_killer_off_the_board(self):
+        last = len(BOARD) - 1
+        for killer in (-1, last + 1, 99, -len(BOARD)):
+            with self.assertRaises(ValueError) as refused:
+                e.decoys(CASE, BOARD, killer)
+            self.assertEqual(str(refused.exception), f"killer must be from 0 to {last}, got {killer}")
+        for killer in (0, last):
+            self.assertIsInstance(e.decoys(CASE, BOARD, killer), list)
 
     def test_a_table_of_the_wrong_kind_is_listed_not_raised(self):
         for table in ([], None, "Tom", 5, (("Tom", ["the cat"]),)):
