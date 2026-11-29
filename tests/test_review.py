@@ -32,7 +32,7 @@ import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
 
-from wrong_person import engine, wording
+from wrong_person import builder, engine, wording
 
 ROOT = Path(__file__).resolve().parents[1]
 REVIEW = ROOT / "REVIEW.md"
@@ -40,8 +40,8 @@ CONTRIBUTING = ROOT / "CONTRIBUTING.md"
 PACKAGE = Path(wording.__file__).resolve().parent         # src/wrong_person here, the installed package in the package job
 IN_THE_PACKAGE = "src/wrong_person/"
 ENDINGS = (".py", ".json", ".yml", ".yaml", ".md", ".toml")
-MODULES = {"engine": engine, "wording": wording}
-FUNCTION = re.compile(r"(engine|wording)(\.[A-Za-z_]\w*)+")
+MODULES = {"engine": engine, "wording": wording, "builder": builder}
+FUNCTION = re.compile(r"(engine|wording|builder)(\.[A-Za-z_]\w*)+")
 SPAN = re.compile(r"`([^`\n]+(?:\n[^`\n]+)?)`")             # a span may run onto one more line
 LACKING = object()
 
@@ -227,7 +227,8 @@ class ReviewPage(unittest.TestCase):
         """And every other span on the page is a path or one of WORDS."""
         page = REVIEW.read_text(encoding="utf-8")
         self.assertEqual(unknown(page), [])
-        self.assertLessEqual({"engine.Board", "engine.case_from_json", "wording.load_riddles", "wording.sentence"}, functions(page))
+        self.assertLessEqual({"engine.Board", "engine.case_from_json", "wording.load_riddles", "wording.sentence", "engine.holds",
+                              "builder.build_board", "builder.load_names", "wording.name_problem", "wording.fold"}, functions(page))
 
     def test_a_function_the_package_lacks_is_caught(self):
         self.assertEqual(unknown("`engine.case_from_text` and `wording.sentence`"), ["engine.case_from_text"])

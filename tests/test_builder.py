@@ -1,0 +1,350 @@
+"""The board builder and what it is built from: the name rule, the name pool and near-twins (#10).
+
+Run from the repository root:  PYTHONPATH=src python3 -m unittest discover -s tests -v
+"""
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from wrong_person import builder, engine, wording
+
+TABLE = wording.load_riddles()
+SEED_1 = "93c75637eede2f5c74e278db1948668f69d0d1308368bf4a3530fa4ae8f825ec"       # SHA-256 of seed 1's board: its names in order, then the killer, the victim and the arrested person
+
+
+def digest(setup):
+    return hashlib.sha256("\n".join(setup.board.names + (setup.killer, setup.victim, setup.decoy)).encode()).hexdigest()
+
+
+def as_tuple(setup):
+    return (setup.board.names, setup.board.shape, setup.killer, setup.victim, setup.decoy, setup.riddles, setup.seed)
+
+
+def plain(name):
+    return wording.fold(name).upper()
+
+
+def riddle(text, **marks):
+    return wording.Riddle(text, **marks)
+
+
+class Names(unittest.TestCase):
+    """What a name may be, and when two names are too alike to share a board."""
+
+    def test_the_name_rule_is_one_function(self):
+        for good in ("Zo\u00eb", "Zoe", "Ann", "McCoy", "Bartholom"):
+            self.assertIsNone(wording.name_problem(good), good)
+        for bad in ("zoe", "ZOE", "Zoe Smith", "Bartholomew", "", "R2", "Zo-e"):
+            self.assertTrue(wording.name_problem(bad).startswith(wording._NAME_RULE), bad)
+        # the words are the ones check_riddles gives after the name
+        for bad in ("zoe", "Zoe Smith", "\u0301Ann", "Ann\u00df"):
+            self.assertEqual(wording.check_riddles({bad: ["the one"]})[0], f"{bad!r} {wording.name_problem(bad)}")
+        self.assertEqual(wording.name_problem("Zoe Smith"), wording._NAME_RULE + ": ' ' (U+0020) is not a letter A to Z")
+        self.assertEqual(wording.fold("Zo\u00eb"), "Zoe")
+        self.assertEqual(wording.fold("Ren\u00e9e Zo\u00eb"), "Renee Zoe")
+        self.assertEqual(wording.fold(""), "")
+
+    def test_the_pool_is_clean(self):
+        pool = builder.load_names()
+        self.assertIsInstance(pool, tuple)
+        self.assertEqual(len(pool), 302)
+        self.assertEqual(list(pool), sorted(pool))
+        for name in pool:
+            self.assertIsNone(wording.name_problem(name), name)
+            self.assertEqual(wording.fold(name), name, name)
+        self.assertEqual(len({name.upper() for name in pool}), 302)
+        # The private-word check, which runs on GitHub over every tracked file, holds the pool to the project's
+        # list of words kept out of it; that list is a secret, so it is not repeated here.
+
+    def write(self, text, name="mine.json"):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / name
+        path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
+        return path
+
+    def refused(self, text):
+        with self.assertRaises(ValueError) as refused:
+            builder.load_names(self.write(text))
+        return str(refused.exception)
+
+    def test_a_pool_of_ones_own_is_checked(self):
+        self.assertEqual(builder.load_names(self.write('{"names": ["Zo\\u00eb", "Ann"], "_note": 5}')), ("Zoe", "Ann"))
+        self.assertEqual(builder.load_names(str(self.write('{"names": []}'))), ())
+        # the file is read as UTF-8, whatever the machine's own encoding
+        self.assertEqual(builder.load_names(self.write('{"names": ["Zo\u00eb", "Ren\u00e9e"]}'.encode("utf-8"))), ("Zoe", "Renee"))
+        shape = 'mine.json: a name pool is a JSON object with a list of names under "names"'
+        for text in ("[]", "{}", '{"names": "Ann"}', '{"names": null}', '{"Names": ["Ann"]}', '"Ann"'):
+            self.assertEqual(self.refused(text), shape, text)
+        for text in ("not JSON", b'{"names": ["\xff"]}', "[" * 100000, ""):
+            self.assertTrue(self.refused(text).startswith("mine.json: "), text)
+        self.assertEqual(self.refused('{"names": ["Ann"], "names": ["Bob"]}'), 'mine.json: "names" is written more than once')
+        self.assertEqual(builder.load_names(self.write('{"_note": {"names": 1, "names": 2}, "names": ["Ann"]}')), ("Ann",))
+        for value, kind in (("5", "int"), ("null", "NoneType"), ('["Ann"]', "list"), ("true", "bool"), ('{"a": 1}', "dict")):
+            self.assertEqual(self.refused(f'{{"names": ["Ann", {value}, "Bob"]}}'), f"mine.json: names in the pool must be text, got {kind}")
+        for bad in ("zoe", "ZOE", "Zoe Smith", "Bartholomew", ""):
+            self.assertEqual(self.refused(json.dumps({"names": ["Ann", bad]})), f"mine.json: {bad!r} {wording.name_problem(bad)}")
+        for twice in (["Ann", "Ann"], ["Zoe", "Zo\u00eb"], ["Zo\u00eb", "Bob", "Zoe"], ["McCoy", "Mccoy"]):
+            self.assertEqual(self.refused(json.dumps({"names": twice})), f"mine.json: {twice[-1]!r} is listed twice in plain letters")
+        # every problem is reported, in the pool's order, and a name refused by the rule is not counted twice
+        self.assertEqual(self.refused(json.dumps({"names": ["Ann", 5, "zoe", "Ann", "zoe", None]})),
+                         "mine.json: names in the pool must be text, got int; "
+                         f"'zoe' {wording.name_problem('zoe')}; 'Ann' is listed twice in plain letters; "
+                         f"'zoe' {wording.name_problem('zoe')}; names in the pool must be text, got NoneType")
+        with self.assertRaises(OSError):            # a file that cannot be opened is Python's own error, as for a riddle table
+            builder.load_names(Path(self.write("{}").parent, "nothing.json"))
+
+    def test_near_twins_are_one_letter_apart(self):
+        table = ((("Elvis", "Elvin"), True), (("Ann", "Anna"), True), (("Jon", "John"), True), (("Zoe", "Zo\u00eb"), True), (("Zo\u00eb", "Zoey"), True),
+                 (("anna", "ANN"), True), (("Ann", "Ann"), True), (("Bart", "Burt"), True), (("Ann", "Nn"), True),
+                 (("Alex", "Axel"), False), (("Ann", "Anne" + "e"), False), (("Tom", "Tim" + "my"), False),
+                 (("Ann", "Bob"), False), (("Anna", "Nana"), False), (("Ab", "Ba"), False), (("Mark", "Mike"), False),
+                 (("Abcde", "Abxdy"), False), (("Ann", "Na"), False))
+        for (a, b), twins in table:
+            self.assertIs(builder.near_twins(a, b), twins, (a, b))
+            self.assertIs(builder.near_twins(b, a), twins, (b, a))
+
+
+class Boards(unittest.TestCase):
+    """A board is equal to another with the same names in the same order and the same shape."""
+
+    def test_a_board_is_its_names_and_shape(self):
+        names = ["Ann", "Bob", "Cal", "Dee"]
+        board = engine.Board(names, (1, 1, 1, 4))
+        same = engine.Board(tuple(names), (1, 1, 1, 4))
+        self.assertEqual(board, same)
+        self.assertEqual(hash(board), hash(same))
+        self.assertEqual(len({board, same}), 1)
+        self.assertNotEqual(board, engine.Board(names[::-1], (1, 1, 1, 4)))
+        self.assertNotEqual(board, engine.Board(names, (1, 1, 2, 2)))
+        self.assertNotEqual(board, engine.Board(["Ann", "Bob", "Cal", "Eve"], (1, 1, 1, 4)))
+        self.assertNotEqual(board, tuple(names))
+        self.assertNotEqual(board, None)
+        self.assertFalse(board == (tuple(names), (1, 1, 1, 4)))
+
+
+class BuildBoard(unittest.TestCase):
+    """build_board: a chapter's board around six people named by riddle, and its killer (#10)."""
+
+    def refused(self, start, *args, **kwargs):
+        args = args or (TABLE, 1)
+        with self.assertRaises(ValueError, msg=(args[1:], kwargs)) as refused:
+            builder.build_board(*args, **kwargs)
+        message = str(refused.exception)
+        self.assertTrue(message.startswith(start), f"{message!r} should start {start!r}")
+        return message
+
+    def test_a_chapter_holds_every_part(self):
+        self.assertEqual(builder.CHAPTER_SHAPE, (2, 2, 12, 4))
+        for seed in (1, 2, 3):
+            setup = builder.build_board(TABLE, seed)
+            self.assertIsInstance(setup, builder.Setup)
+            self.assertIsInstance(setup.board, engine.Board)
+            self.assertEqual((len(setup.board), setup.board.shape, setup.seed), (192, (2, 2, 12, 4), seed))
+            self.assertIsInstance(setup.riddles, tuple)
+            self.assertEqual(len(setup.riddles), 6)
+            people = [name for name, _ in setup.riddles]
+            self.assertEqual(people[:2], [setup.victim, setup.decoy])
+            self.assertEqual(len(set(people)), 6)
+            for name, chosen in setup.riddles:
+                self.assertIn(name, setup.board.names)
+                self.assertIn(chosen, TABLE[name])
+                self.assertTrue(wording.counts_for(chosen, "US"))
+                self.assertEqual(chosen.level, "easy")
+            self.assertTrue(setup.riddles[0][1].victim)
+            self.assertIn(setup.killer, setup.board.names)
+            self.assertNotIn(setup.killer, people)
+            for name in setup.board.names:
+                self.assertIsNone(wording.name_problem(name), name)
+                self.assertEqual(wording.fold(name), name)
+            with self.assertRaises(AttributeError):         # a record, not to be changed
+                setup.killer = "Ann"
+        medium = builder.build_board(TABLE, 1, level="medium", extras=0, shape=(1, 1, 3, 3), place="GB")
+        self.assertEqual((len(medium.riddles), len(medium.board)), (2, 9))
+        for name, chosen in medium.riddles:
+            self.assertIn(chosen.level, ("easy", "medium"))
+            self.assertTrue(wording.counts_for(chosen, "GB"))
+
+    def test_the_level_names_the_hardest_riddle_allowed(self):
+        table = {"Ann": [riddle("an easy one")], "Bob": [riddle("a medium one", level="medium")],
+                 "Cal": [riddle("a hard one", level="hard")], "Dee": [riddle("not for the US", places=("GB",))]}
+        pool = ["Eve", "Fay", "Gus", "Ivy"]
+        for level, people in (("easy", 1), ("medium", 2), ("hard", 3)):
+            self.refused(f"the riddle table has {people} people for US at {level}, and a board needs 4",
+                         table, 1, level=level, extras=2, names=pool, shape=(1, 1, 1, 8))
+        setup = builder.build_board(table, 1, level="hard", extras=1, names=pool, shape=(1, 1, 1, 7))
+        self.assertEqual({name for name, _ in setup.riddles}, {"Ann", "Bob", "Cal"})
+
+    def test_the_same_seed_gives_the_same_board_on_every_python(self):
+        first, again = builder.build_board(TABLE, 1), builder.build_board(TABLE, 1)
+        self.assertEqual(as_tuple(first), as_tuple(again))
+        self.assertEqual(first, again)
+        self.assertEqual(hash(first.board), hash(again.board))
+        self.assertNotEqual(first, builder.build_board(TABLE, 2))
+        self.assertEqual(builder.build_board(TABLE, 0), builder.build_board(TABLE, 0))
+        self.assertNotEqual(builder.build_board(TABLE, 0), first)
+        self.assertEqual(digest(first), SEED_1)
+        # the pool is put in order before the fill is drawn, so its order as given does not matter
+        self.assertEqual(builder.build_board(TABLE, 1, names=list(reversed(builder.load_names()))), first)
+        self.assertEqual(len({digest(builder.build_board(TABLE, seed)) for seed in range(1, 21)}), 20)
+
+    def test_nothing_kept_off_and_no_near_twin_is_on_the_board(self):
+        for seed in range(1, 51):
+            setup = builder.build_board(TABLE, seed)
+            people = [name for name, _ in setup.riddles]
+            kept_off = {plain(name) for _, chosen in setup.riddles for name in chosen.keep_off}
+            for name in setup.board.names:
+                self.assertNotIn(plain(name), kept_off, (seed, name))
+                for person in people:
+                    if name != person:
+                        self.assertFalse(builder.near_twins(name, person), (seed, name, person))
+
+    def test_the_draw_skips_whoever_clashes(self):
+        # Ann and Anna are near-twins; Cal's riddle keeps off Dee; Eve is kept off by Bob's riddle
+        table = {"Ann": [riddle("one")], "Anna": [riddle("two")], "Bob": [riddle("three", keep_off=("Eve",))],
+                 "Cal": [riddle("four", keep_off=("Dee",))], "Dee": [riddle("five")], "Eve": [riddle("six")],
+                 "Fred": [riddle("seven")], "Gail": [riddle("eight")]}
+        pool = ["Hal", "Ivy", "Jan", "Kim", "Lou", "Max", "Ned", "Ola"]
+        for seed in range(1, 41):
+            setup = builder.build_board(table, seed, extras=2, names=pool, shape=(1, 1, 2, 4))
+            people = {name for name, _ in setup.riddles}
+            self.assertEqual(len(people), 4, seed)
+            self.assertFalse({"Ann", "Anna"} <= people, seed)
+            self.assertFalse({"Cal", "Dee"} <= people, seed)
+            self.assertFalse({"Bob", "Eve"} <= people, seed)
+            self.assertNotIn(setup.killer, people, seed)
+        clash = {"Ann": [riddle("one")], "Anna": [riddle("two")], "Anne": [riddle("three")], "Bob": [riddle("four")]}
+        self.refused("seed 1's draw found only 2 of the 3 people needed from the riddle table for US at easy who can share "
+                     "a board; another seed may build one", clash, 1, extras=1, names=pool, shape=(1, 1, 2, 4))
+        # the draw does not search: where Ann is drawn before two others, she keeps Bob and Cal off and the draw falls short
+        greedy = {"Ann": [riddle("one", keep_off=("Bob", "Cal"))], "Bob": [riddle("two")], "Cal": [riddle("three")],
+                  "Dee": [riddle("four")]}
+        built, short = [], []
+        for seed in range(0, 30):
+            try:
+                built.append(builder.build_board(greedy, seed, extras=1, names=pool, shape=(1, 1, 2, 4)))
+            except ValueError as refused:
+                self.assertEqual(str(refused), f"seed {seed}'s draw found only 2 of the 3 people needed from the riddle table "
+                                               "for US at easy who can share a board; another seed may build one")
+                short.append(seed)
+        self.assertTrue(built and short, (len(built), short))
+        for setup in built:
+            self.assertEqual({name for name, _ in setup.riddles}, {"Bob", "Cal", "Dee"})
+
+    def test_an_excluded_name_keeps_no_riddle_off(self):
+        # an excluded name is off the board anyway, so a riddle that keeps it off costs nothing; only names supplied to be
+        # on the board (include, killer) drop a riddle that keeps them off
+        table = {"Ann": [riddle("one", keep_off=("Bart",))], "Bob": [riddle("two")], "Cal": [riddle("three")]}
+        pool = ["Bart", "Eve", "Fay", "Gus", "Ivy"]
+        for seed in range(1, 11):
+            setup = builder.build_board(table, seed, extras=1, exclude=["Bart"], names=pool, shape=(1, 1, 1, 4))
+            self.assertEqual({name for name, _ in setup.riddles}, {"Ann", "Bob", "Cal"}, seed)
+            self.assertNotIn("Bart", setup.board.names)
+        # nor is a person dropped for being a near-twin of an excluded name
+        table["Bert"] = table.pop("Cal")
+        setup = builder.build_board(table, 1, extras=1, exclude=["Bart"], names=pool, shape=(1, 1, 1, 4))
+        self.assertEqual({name for name, _ in setup.riddles}, {"Ann", "Bob", "Bert"})
+        for supplied in ({"include": ["Bart"]}, {"killer": "Bart"}):
+            self.refused("the riddle table has 2 people for US at easy, and a board needs 3",
+                         {"Ann": [riddle("one", keep_off=("Bart",))], "Bob": [riddle("two")], "Cal": [riddle("three")]},
+                         1, extras=1, names=pool, shape=(1, 1, 1, 4), **supplied)
+
+    def test_supplied_names_are_on_the_board_and_win(self):
+        setup = builder.build_board(TABLE, 1, include=["Zo\u00eb", "Maxwell"])
+        people = [name for name, _ in setup.riddles]
+        for name in ("Zoe", "Maxwell"):
+            self.assertIn(name, setup.board.names)
+            self.assertNotIn(name, people)
+        self.assertNotIn("Zo\u00eb", setup.board.names)
+        # a person whose only riddle keeps off a supplied name is never drawn, nor a near-twin of one, nor one supplied
+        table = {"Ann": [riddle("one", keep_off=("Maxwell",))], "Maxwel": [riddle("two")], "Homer": [riddle("three")],
+                 "Bob": [riddle("four")], "Cal": [riddle("five")], "Dee": [riddle("six", keep_off=("Homer",)), riddle("seven")]}
+        pool = ["Eve", "Fay", "Gus", "Hal", "Ivy", "Jan", "Kim", "Lou"]
+        for seed in range(1, 21):
+            for supplied in ({"include": ["Maxwell", "Homer"]}, {"include": ["Homer"], "killer": "Maxwell"}):
+                setup = builder.build_board(table, seed, extras=1, names=pool, shape=(1, 1, 2, 4), **supplied)
+                self.assertEqual({name for name, _ in setup.riddles}, {"Bob", "Cal", "Dee"}, (seed, supplied))
+                self.assertEqual(dict(setup.riddles)["Dee"], riddle("seven"))
+                self.assertIn("Maxwell", setup.board.names)
+        self.assertEqual(builder.build_board(TABLE, 1, killer="Maxwell").killer, "Maxwell")
+        self.assertEqual(builder.build_board(TABLE, 1, killer="Zo\u00eb").killer, "Zoe")
+        for seed in range(1, 21):
+            self.assertTrue(builder.build_board(TABLE, seed, killer_initial="Q").killer.startswith("Q"), seed)
+            self.assertTrue(builder.build_board(TABLE, seed, killer_initial="z").killer.startswith("Z"), seed)
+            self.assertNotIn("Homer", builder.build_board(TABLE, seed, exclude=["Homer"]).board.names, seed)
+            self.assertNotIn("Zoe", builder.build_board(TABLE, seed, exclude=["Zo\u00eb"]).board.names, seed)
+        # with every ordinary place taken by a supplied name, the killer comes from them
+        full = builder.build_board(table, 1, extras=1, names=pool + ["Quinn"], shape=(1, 1, 1, 4), include=["Quentin"],
+                                   killer_initial="Q")
+        self.assertEqual(full.killer, "Quentin")
+        self.refused("killer_initial: no name starting with Q can go on this board",
+                     table, 1, extras=1, names=pool, shape=(1, 1, 2, 4), killer_initial="Q")
+
+    def test_wrong_input_is_refused(self):
+        for seed in (True, "1", 1.5, None):
+            self.refused(f"seed must be a whole number 0 or more, got {type(seed).__name__}", TABLE, seed)
+        for seed in (-1, -2):           # Random(-1) is Random(1): a negative seed would give its positive's board
+            self.refused(f"seed must be a whole number 0 or more, got {seed}", TABLE, seed)
+        self.refused("shape must be four positive whole numbers", shape=(2, 2, 12))
+        self.refused("shape (1, 1, 1, 1) holds 1 name, but the board needs at least 7: 6 named by riddle and 1 more",
+                     shape=(1, 1, 1, 1))
+        self.refused("shape (1, 1, 1, 6) holds 6 names, but the board needs at least 7", shape=(1, 1, 1, 6))
+        builder.build_board(TABLE, 1, shape=(1, 1, 1, 7))
+        self.refused("shape (1, 1, 1, 8) holds 8 names, but the board needs at least 9: 6 named by riddle and 3 more",
+                     shape=(1, 1, 1, 8), include=["Ann", "Bob"], killer="Cal")
+        builder.build_board(TABLE, 1, shape=(1, 1, 1, 8), include=["Ann", "Bob"], killer="Bob")
+        builder.build_board(TABLE, 1, shape=(1, 1, 1, 9), include=["Ann", "Bob"], killer="Cal")
+        self.refused("place: 'FR' is not a known place or group", place="FR")
+        self.refused("place: 'UK' is not a code; write 'GB'", place="UK")
+        self.refused("place must be text, got list", place=["US"])
+        self.refused("level must be 'easy', 'medium' or 'hard', got 'tricky'", level="tricky")
+        self.refused("level must be 'easy', 'medium' or 'hard', got int", level=1)
+        for what in ("include", "exclude"):
+            self.refused(f"{what} must be a list of names, got str", **{what: "Zoe"})
+            self.refused(f"{what}: names must be text, got int", **{what: ["Ann", 5]})
+            self.refused(f"{what}: 'zoe' {wording.name_problem('zoe')}", **{what: ["Ann", "zoe"]})
+            self.refused(f"{what}: 'Zoe Smith' {wording.name_problem('Zoe Smith')}", **{what: ("Zoe Smith",)})
+            self.refused(f"{what}: 'Zo\u00eb' is given twice in plain letters", **{what: ["Zoe", "Zo\u00eb"]})
+        self.refused("'Zoe' is both included and excluded", include=["Zo\u00eb"], exclude=["Ann", "Zoe"])
+        self.refused("killer must be a name or None, got int", killer=5)
+        self.refused(f"killer: 'zoe' {wording.name_problem('zoe')}", killer="zoe")
+        self.refused("killer: 'Maxwell' is also excluded", killer="Maxwell", exclude=["Maxwell"])
+        self.refused("killer and killer_initial cannot both be given", killer="Maxwell", killer_initial="M")
+        for initial in ("", "MM", "1", "\u00c9", " "):
+            self.refused(f"killer_initial must be one letter A to Z, got {initial!r}", killer_initial=initial)
+        self.refused("killer_initial must be one letter A to Z, got int", killer_initial=7)
+        for extras in (-1, True, 1.0):
+            self.refused("extras must be a whole number 0 or more, got", extras=extras)
+        self.refused("names must be a list of names, got str", names="Ann")
+        self.refused(f"names: 'zoe' {wording.name_problem('zoe')}", names=["Ann", "zoe"])
+        self.refused("names: 'Ann' is listed twice in plain letters", names=["Ann", "Ann"])
+        self.refused("names: names in the pool must be text, got int", names=["Ann", 5])
+        self.refused("the riddle table must map names to lists of wording.Riddle, got list", [], 1)
+        self.refused("names in the riddle table must be text, got int", {5: [riddle("one")]}, 1)
+        self.refused(f"the riddle table: 'zoe' {wording.name_problem('zoe')}", {"zoe": [riddle("one")]}, 1)
+
+    def test_a_short_pool_or_table_is_refused(self):
+        ten = ["Eve", "Fay", "Gus", "Hal", "Ivy", "Pat", "Kim", "Lou", "Ned", "Ola"]
+        self.refused("the name pool has 10 names left for 186 places", names=ten)
+        # what is taken from the pool: supplied names, excluded names, and near-twins of the people named by riddle
+        self.refused("the name pool has 6 names left for 184 places", names=ten + ["Maxwell"],
+                     include=["Maxwell", "Zoe"], exclude=["Eve", "Fay", "Gus", "Hal"])
+        table = {"Ann": [riddle("one", keep_off=("Eve",))], "Bob": [riddle("two")]}
+        self.refused("the name pool has 7 names left for 8 places", table, 1, extras=0, names=ten + ["Anna"],
+                     shape=(1, 1, 1, 11), exclude=["Fay"], include=["Gus"])
+        setup = builder.build_board(table, 1, extras=0, names=ten + ["Anna"], shape=(1, 1, 1, 10), exclude=["Fay"])
+        self.assertEqual(set(setup.board.names), {"Ann", "Bob"} | set(ten) - {"Eve", "Fay"})
+        two = {"Ann": [riddle("one")], "Bob": [riddle("two")]}
+        self.refused("the riddle table has 2 people for US at easy, and a board needs 6", two, 1)
+        self.refused("the riddle table has 0 people for US at easy, and a board needs 6", {}, 1)
+        no_victim = {name: [riddle("one", victim=False)] for name in ("Ann", "Bob", "Cal", "Dee", "Eve", "Fay")}
+        self.refused("the riddle table has no riddle for US at easy that may name a victim", no_victim, 1)
+        no_victim["Gus"] = [riddle("two", victim=False), riddle("three")]
+        for seed in range(1, 11):          # and the victim's riddle is the one that may name a victim
+            self.assertEqual(builder.build_board(no_victim, seed).riddles[0], ("Gus", riddle("three")), seed)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -6,10 +6,13 @@ person's riddle to sentence(), which prints "The singer of Thriller is ..." and
 never the name. Change any sentence here and no logic moves.
 """
 import json
+import os
 import re
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
+
+from . import engine
 
 PATTERN = {"contains": "containing", "begins": "beginning with", "ends": "ending in"}
 OWN = {
@@ -89,11 +92,21 @@ def _unprinted(text):
                  or any(low <= ord(char) <= high for low, high in _IGNORABLE)), None)
 
 
+def _kind(given):
+    """The name of what came, for a message: its type's name, never the value."""
+    return type(given).__name__
+
+
+def _text_or_none(riddle):
+    """A riddle given as something other than text, or nothing, is refused with a ValueError."""
+    if riddle is not None and not isinstance(riddle, str):
+        raise ValueError(f"a riddle is one piece of text, got {riddle!r}")
+
+
 def _riddle(riddle):
     """The riddle, if it is one: some text that can go on a page. Nothing, blank text,
     text holding a character that cannot go on a page, and anything else are refused."""
-    if riddle is not None and not isinstance(riddle, str):
-        raise ValueError(f"a riddle is one piece of text, got {riddle!r}")
+    _text_or_none(riddle)
     if not riddle or not riddle.strip():
         raise ValueError("a named person is only ever printed as a riddle, and none was given")
     hidden = _unprinted(riddle)
@@ -137,7 +150,13 @@ def sentence(rule, riddle=None):
     sentence, so a case must hold only one, about the person the police
     arrested; nothing here can check that. Its positive twin would name the
     killer outright, so it is refused.
+
+    A rule that is not an engine.Rule, and a riddle that is neither text nor None,
+    are refused with a ValueError whatever the rule, even where no riddle is printed.
     """
+    if not isinstance(rule, engine.Rule):
+        raise ValueError(f"rule must be an engine.Rule, got {_kind(rule)}")
+    _text_or_none(riddle)
     yes = rule.positive
     if rule.match == "is":
         if rule.scope == "name":
@@ -192,7 +211,11 @@ def load_riddles(path=None):
     A word is a run of letters, and a capital a letter of category Lu or Lt, both by
     Unicode 3.2's tables as _plain reads them, so a table gives the same records on
     every Python.
+
+    A path that is neither text nor a path (os.PathLike) is refused with a ValueError.
     """
+    if path is not None and not isinstance(path, (str, os.PathLike)):
+        raise ValueError(f"a riddle table's path must be text or a path, got {_kind(path)}")
     path = Path(__file__).with_name("riddles.json") if path is None else Path(path)
     outermost, repeats = [], {}
 
@@ -253,6 +276,36 @@ def _words(text):
     return "".join(char if unicodedata.ucd_3_2_0.category(char)[0] == "L" else " " for char in text).split()
 
 
+def name_problem(name):
+    """What the name breaks of the name rule, as the words that follow it in a message, or None.
+
+    The rule: one word of at most 9 letters, A to Z with or without accents, starting with
+    a capital and not all capitals. The words are _NAME_RULE and, where it can be told,
+    the first character that is not a letter A to Z, or the mark the name starts with.
+    A name that is not text is refused with a ValueError.
+    """
+    if not isinstance(name, str):
+        raise ValueError(f"a name must be text, got {_kind(name)}")
+    plain = _plain(name)
+    if not (plain.isascii() and plain.isalpha() and len(plain) <= 9
+            and name[0].isupper() and not plain.isupper()):
+        odd = next((char for char in name
+                    if not all(part.isascii() and part.isalpha() for part in _plain(char))), None)
+        why = "" if odd is None else f": {odd!r} (U+{ord(odd):04X}) is not a letter A to Z"
+        if name and not _plain(name[0]):    # a mark first draws on the quote before the name: give its code
+            why = f": it starts with an accent or other mark, U+{ord(name[0]):04X}, before any letter"
+        return _NAME_RULE + why
+    return None
+
+
+def fold(text):
+    """The text with its accents taken off, as the name rule reads it: Zo\u00eb comes back
+    as Zoe. Anything but text is refused with a ValueError. _plain says which marks come off."""
+    if not isinstance(text, str):
+        raise ValueError(f"text to fold must be text, got {_kind(text)}")
+    return _plain(text)
+
+
 def check_riddles(table):
     """What a machine can check in a riddle table -> a list of problems, empty when clean.
 
@@ -263,25 +316,18 @@ def check_riddles(table):
     then its text as a plain line's is.
 
     Whether a riddle is easy, and whether it points to one person only, is on the author.
+    A table that is not a dict is one problem, and so is each name that is not text;
+    nothing else is checked of that name.
     """
+    if not isinstance(table, dict):
+        return [f"the riddle table must map names to lists of riddles, not {_kind(table)}"]
     problems, seen, plain_names = [], {}, {}
-
-    def broken(name, plain):
-        """What the name breaks of the name rule, as the words that follow it, or None.
-        `plain` is the name with its accents taken off."""
-        if not (plain.isascii() and plain.isalpha() and len(plain) <= 9
-                and name[0].isupper() and not plain.isupper()):
-            odd = next((char for char in name
-                        if not all(part.isascii() and part.isalpha() for part in _plain(char))), None)
-            why = "" if odd is None else f": {odd!r} (U+{ord(odd):04X}) is not a letter A to Z"
-            if name and not _plain(name[0]):    # a mark first draws on the quote before the name: give its code
-                why = f": it starts with an accent or other mark, U+{ord(name[0]):04X}, before any letter"
-            return _NAME_RULE + why
-        return None
-
     for name, lines in table.items():
+        if not isinstance(name, str):
+            problems.append(f"names in the table must be text, not {_kind(name)}")
+            continue
         plain = _plain(name)
-        rule = broken(name, plain)
+        rule = name_problem(name)
         if rule is not None:
             problems.append(f"{name!r} {rule}")
         if plain.lower() in plain_names:
@@ -300,7 +346,7 @@ def check_riddles(table):
                 line = None
             if isinstance(entry, dict):     # with no riddle to quote, the whole object is quoted
                 quoted = repr(entry if line is None else line)
-                problems += [f"{name}: {quoted}{problem}" for problem in _field_problems(entry, name, broken)]
+                problems += [f"{name}: {quoted}{problem}" for problem in _field_problems(entry, name)]
             if line is None:
                 continue
             key = " ".join(line.lower().split())
@@ -326,10 +372,12 @@ def counts_for(riddle, code):
     For a place: the riddle has no places, or names the place, or names a group the
     place is in. For a group: the riddle counts for every place in it, so a riddle for
     Scotland alone does not count for GB. A code that is not one of PLACES or GROUPS,
-    UK among them, is refused with a ValueError. The riddle is taken as load_riddles
-    made it, and not checked again.
+    UK among them, is refused with a ValueError, and so is a riddle that is not a
+    wording.Riddle. The riddle is taken as load_riddles made it, and not checked again.
     """
     _refuse_a_wrong(code)
+    if not isinstance(riddle, Riddle):
+        raise ValueError(f"riddle must be a wording.Riddle, got {_kind(riddle)}")
     if riddle.places is None:
         return True
     return all(any(place == named or place in GROUPS.get(named, ()) for named in riddle.places)
@@ -341,9 +389,15 @@ def riddles_for(table, code):
 
     `table` is what load_riddles gave. A name left with no riddle is left out, and the
     table given is not changed. A wrong code is refused as counts_for refuses it, even
-    when the table is empty.
+    when the table is empty; then a table that is not a dict of lists (or tuples) of
+    wording.Riddle is refused with a ValueError.
     """
     _refuse_a_wrong(code)
+    if not isinstance(table, dict):
+        raise ValueError(f"the riddle table must map names to lists of wording.Riddle, got {_kind(table)}")
+    for riddles in table.values():
+        if not isinstance(riddles, (list, tuple)):
+            raise ValueError(f"the riddle table must map names to lists of wording.Riddle, got {_kind(riddles)}")
     kept = {name: [riddle for riddle in riddles if counts_for(riddle, code)] for name, riddles in table.items()}
     return {name: riddles for name, riddles in kept.items() if riddles}
 
@@ -364,13 +418,12 @@ def _code_problem(code):
     return None
 
 
-def _field_problems(entry, owner, broken):
+def _field_problems(entry, owner):
     """What is wrong with the fields of a riddle written as an object, other than its text.
 
     Each problem is given as the words that follow the riddle in its message: a field not
     in FIELDS, in the object's own order, then each field in the order FIELDS gives.
-    `owner` is the name the riddle is under. `broken(name, plain)` says what a name
-    breaks of the name rule, or None.
+    `owner` is the name the riddle is under.
     """
     problems = [f" has {field!r}, which is not a field of a riddle" for field in entry if field not in FIELDS]
     if "places" in entry:
@@ -399,7 +452,7 @@ def _field_problems(entry, owner, broken):
                     problems.append(f": keep_off holds {kept!r}, which {_NAME_RULE}")
                     continue
                 plain = _plain(kept)
-                rule = broken(kept, plain)
+                rule = name_problem(kept)
                 if rule is not None:
                     problems.append(f": keep_off holds {kept!r}, which {rule}")
                 if plain.lower() == own:

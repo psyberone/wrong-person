@@ -1,18 +1,24 @@
 """Run from the repository root:  PYTHONPATH=src python3 -m unittest discover -s tests -v"""
 import collections
 import dataclasses
+import importlib
+import inspect
 import itertools
 import json
 import os
+import pkgutil
 import random
 import subprocess
 import sys
 import tempfile
+import types
 import unicodedata
 import unittest
 import unittest.mock
 from pathlib import Path
 
+import wrong_person
+from wrong_person import builder
 from wrong_person import engine as e
 from wrong_person import wording
 
@@ -1704,6 +1710,236 @@ class RiddleRecords(unittest.TestCase):
             self.assertRegex(notes, rf"\b{level}\b", level)
         self.assertIn("kept off by itself", notes)
         self.assertIn("not UK", notes)
+
+
+# ---- #37: every way in refuses what is not of its kind -------------------------------------------------------------
+
+# One value of each kind. A way in is handed each, in each place, that is not of the kind the place takes.
+WRONG = (None, 5, 2.5, True, b"Ab", object(), "Ab", [], {})
+# Collections in no fixed order: where the order of what is given reaches what comes out, they are the wrong kind too.
+UNORDERED = (set(), frozenset(), {"Ab"}, frozenset({"Ab"}), {"Ab": 1}, {}.keys(), {}.values(), {}.items(),
+             {"Ab": 1}.keys(), {"Ab": 1}.values(), {"Ab": 1}.items())
+WRONG += UNORDERED
+# What each place takes, as a test of one of the values above.
+KINDS = {
+    "walked": lambda value: isinstance(value, list),                # anything walked in order that is not text
+    "rules": lambda value: isinstance(value, list),                 # the same, and each thing in it an engine.Rule
+    "list": lambda value: isinstance(value, list),                  # a list or a tuple
+    "text": lambda value: isinstance(value, str),
+    "text or bytes": lambda value: isinstance(value, (str, bytes)),
+    "text or nothing": lambda value: value is None or isinstance(value, str),
+    "list or nothing": lambda value: value is None or isinstance(value, list),
+    "map": lambda value: isinstance(value, dict),
+    "whole number": lambda value: type(value) is int,
+    "true or false": lambda value: type(value) is bool,
+    "none of these": lambda value: False,
+}
+BOARD = e.Board(NAMES, SHAPE)
+SMALL_TABLE = {name: [wording.Riddle("the cat")] for name in ("Cal", "Dee", "Eve")}
+# Each way in: its label, what to call, and for each place in turn the good value, what the place takes, how its message
+# starts, and what else the message says of what came: its "type" (the kind's name, as #37 asks) or its "value" (a
+# message older than #37, which quotes what came, and which the tests above pin word for word).
+WAYS_IN = [
+    ("Board", e.Board, [(NAMES, "walked", "names must be a list of names", "type"),
+                        (SHAPE, "none of these", "shape must be four positive whole numbers", None)]),
+    ("Rule", e.Rule, [("page", "text", "unknown scope", "value"), ("begins", "text", "unknown match", "value"),
+                      ("L", "text", "value must be letters", "value"),
+                      (False, "true or false", "positive must be True or False", "value")]),
+    ("Rule.from_list", e.Rule.from_list, [(["page", "begins", "L", False], "none of these", "a saved rule is", "value")]),
+    ("rule_space", e.rule_space, [(BOARD, "none of these", "board must be an engine.Board", "type"),
+                                  (["A"], "list", "letter sets must be a list or a tuple", "value"),
+                                  (["Ruth"], "list", "named people must be a list or a tuple", "value")]),
+    ("survivors", e.survivors, [(CASE, "rules", "rules must be", "type"),
+                                (BOARD, "none of these", "board must be an engine.Board", "type")]),
+    ("audit", e.audit, [(CASE, "rules", "rules must be", "type"),
+                        (BOARD, "none of these", "board must be an engine.Board", "type")]),
+    ("decoys", e.decoys, [(CASE, "rules", "rules must be", "type"),
+                          (BOARD, "none of these", "board must be an engine.Board", "type"),
+                          (1, "whole number", "killer must be a whole number", "type")]),
+    ("case_to_json", e.case_to_json, [(BOARD, "none of these", "board must be an engine.Board", "type"),
+                                      (CASE, "rules", "rules must be", "type")]),
+    ("case_from_json", e.case_from_json, [(e.case_to_json(BOARD, CASE), "text or bytes", "a saved case must be text", "type")]),
+    # A path may be text or a path; None reads the shipped table.
+    ("load_riddles", wording.load_riddles, [(None, "text or nothing", "a riddle table's path must be text or a path", "type")]),
+    # A code that is not text is quoted, as test_a_wrong_code_is_refused pins it.
+    ("counts_for", wording.counts_for, [(wording.Riddle("the cat"), "none of these", "riddle must be a wording.Riddle", "type"),
+                                        ("US", "text", "", "value")]),
+    ("riddles_for", wording.riddles_for, [({"Tom": [wording.Riddle("the cat")]}, "map", "the riddle table must map", "type"),
+                                          ("US", "text", "", "value")]),
+    # Nothing as a riddle is refused only where a riddle is needed, in its own words.
+    ("sentence", wording.sentence, [(e.Rule("line", "is", "Michael"), "none of these", "rule must be an engine.Rule", "type"),
+                                    (RIDDLE, "text or nothing", "a riddle is one piece of text", "value")]),
+    ("arrest", wording.arrest, [(RIDDLE, "text or nothing", "a riddle is one piece of text", "value")]),
+    ("name_problem", wording.name_problem, [("Zoe", "text", "a name must be text", "type")]),
+    ("fold", wording.fold, [("Zo\u00eb", "text", "text to fold must be text", "type")]),
+    ("load_names", builder.load_names, [(None, "text or nothing", "a name pool's path must be text or a path", "type")]),
+    ("near_twins", builder.near_twins, [("Ann", "text", "names must be text", "type"), ("Anna", "text", "names must be text", "type")]),
+    # Each keyword of build_board in turn, on a small board so the good call is quick. A shape is refused as Board refuses it.
+    ("build_board", lambda table, seed, shape, place, level, include, exclude, killer, killer_initial, extras, names:
+        builder.build_board(table, seed, shape=shape, place=place, level=level, include=include, exclude=exclude,
+                            killer=killer, killer_initial=killer_initial, extras=extras, names=names),
+     [(SMALL_TABLE, "map", "the riddle table must map", "type"), (1, "whole number", "seed must be a whole number", "type"),
+      ((1, 1, 2, 4), "none of these", "shape must be four positive whole numbers", None),
+      ("US", "text", "place must be text", "type"), ("easy", "text", "level must be", "type"),
+      (["Ann"], "list", "include must be a list of names", "type"), (["Bob"], "list", "exclude must be a list of names", "type"),
+      (None, "text or nothing", "killer must be a name or None", "type"),
+      (None, "text or nothing", "killer_initial must be one letter A to Z", "type"),
+      (1, "whole number", "extras must be a whole number 0 or more", "type"),
+      (None, "list or nothing", "names must be a list of names", "type")]),
+]
+# Public, and taking what they are given as the ways in made it: they check little (REVIEW.md).
+HELPERS = {"matches", "holds", "letters", "Board.index", "Board.cells"}
+# Records the package makes and hands out.
+RECORDS = {"Audit", "Riddle", "Setup"}
+# A riddle table in memory has its problems listed, not raised (REVIEW.md): test_a_table_of_the_wrong_kind_is_listed_not_raised.
+LISTED = {"check_riddles"}
+# Every module of the package, found in its folder, so a new module is held to a row for each public name without being listed.
+MODULES = tuple(importlib.import_module(f"wrong_person.{found.name}") for found in pkgutil.iter_modules(wrong_person.__path__))
+
+
+def public_callables(module):
+    """Every public function and class the module defines, and each public method of those classes, by its name in the
+    module. A method that takes nothing but what it is called on takes nothing in, so it is left out, and so are the copies
+    of a function that mutmut makes beside it, whose names hold "__mutmut_"."""
+    found = set()
+    for name in dir(module):
+        thing = getattr(module, name)
+        if (name.startswith("_") or "__mutmut_" in name or not callable(thing)
+                or getattr(thing, "__module__", None) != module.__name__):
+            continue
+        found.add(name)
+        if isinstance(thing, type):
+            for part in vars(thing):
+                method = getattr(thing, part)
+                if (not part.startswith("_") and "__mutmut_" not in part and callable(method)
+                        and list(inspect.signature(method).parameters) != ["self"]):
+                    found.add(f"{name}.{part}")
+    return found
+
+
+class WrongKinds(unittest.TestCase):
+    """Every public way into the package refuses input of the wrong kind with a ValueError, and nothing else (#37)."""
+
+    def refuse(self, label, call, args, start):
+        with self.assertRaises(ValueError, msg=f"{label} {args!r}") as refused:
+            call(*args)
+        message = str(refused.exception)
+        self.assertTrue(message.startswith(start), f"{label}: {message!r}")
+        return message
+
+    def test_every_way_in_refuses_the_wrong_kind_with_a_value_error(self):
+        for label, call, places in WAYS_IN:
+            good = [place[0] for place in places]
+            call(*good)                                     # the good call is taken
+            for at, (_, kind, start, says) in enumerate(places):
+                for value in WRONG:
+                    if KINDS[kind](value):
+                        continue
+                    args = good[:at] + [value] + good[at + 1:]
+                    with self.subTest(label=label, at=at, value=value):
+                        message = self.refuse(label, call, args, start)
+                        if says == "type":
+                            self.assertIn(type(value).__name__, message)
+                        elif says == "value":
+                            self.assertIn(repr(value), message)
+                    if kind == "rules":                     # each thing in the rules is an engine.Rule
+                        args = good[:at] + [[CASE[0], value]] + good[at + 1:]
+                        with self.subTest(label=label, at=at, inside=value):
+                            self.assertEqual(self.refuse(label, call, args, start),
+                                             f"rules must be engine.Rule, got {type(value).__name__}")
+
+    def test_every_public_name_has_a_row_or_is_a_helper(self):
+        named = {label for label, _, _ in WAYS_IN} | HELPERS | RECORDS | LISTED
+        self.assertLessEqual({e, wording, builder}, set(MODULES))
+        for module in MODULES:
+            self.assertLessEqual(public_callables(module), named, module.__name__)
+        self.assertEqual(public_callables(e), {"Audit", "Board", "Board.cells", "Board.index", "Rule", "Rule.from_list",
+                                               "audit", "case_from_json", "case_to_json", "decoys", "holds", "matches",
+                                               "rule_space", "survivors"})
+        self.assertEqual(public_callables(wording), {"Riddle", "arrest", "check_riddles", "counts_for", "letters", "load_riddles",
+                                                     "riddles_for", "sentence", "name_problem", "fold"})
+        self.assertEqual(public_callables(builder), {"load_names", "near_twins", "build_board", "Setup"})
+
+    def test_the_copies_mutmut_makes_are_not_ways_in(self):
+        # mutmut, which the mutation job runs, puts each mutant of a function beside it, under a name with "__mutmut_" in it
+        module = types.ModuleType("made_up")
+        exec("def ask(x): pass\ndef x_ask__mutmut_1(x): pass\ndef x_ask__mutmut_orig(x): pass\n"
+             "class Desk:\n    def ring(self, x): pass\n    def x\u01c1Desk\u01c1ring__mutmut_1(self, x): pass\n", vars(module))
+        self.assertEqual(public_callables(module), {"ask", "Desk", "Desk.ring"})
+
+    def test_a_board_refuses_text_as_its_names(self):
+        for names in ("Ab", b"Ab", bytearray(b"Ab")):
+            with self.assertRaises(ValueError) as refused:
+                e.Board(names, (1, 1, 1, 2))
+            self.assertEqual(str(refused.exception), f"names must be a list of names, not {type(names).__name__}")
+        with self.assertRaises(ValueError) as refused:
+            e.Board(5, (1, 1, 1, 2))
+        self.assertEqual(str(refused.exception), "names must be a list of names, not int")
+        self.assertEqual(e.Board(iter(["Ab", "Cd"]), (1, 1, 1, 2)).names, ("Ab", "Cd"))     # walked once, as before
+
+    def test_names_and_rules_in_no_fixed_order_are_refused(self):
+        # a set's order changes with Python's hash seed, so the same call could give another board or another case
+        for given in UNORDERED:
+            with self.subTest(given=given):
+                with self.assertRaises(ValueError) as refused:
+                    e.Board(given, (1, 1, 1, 2))
+                self.assertEqual(str(refused.exception), f"names must be a list of names, not {type(given).__name__}")
+                for call, args in ((e.survivors, (BOARD,)), (e.audit, (BOARD,)), (e.decoys, (BOARD, 1)),
+                                   (e.case_to_json, None)):
+                    with self.assertRaises(ValueError) as refused:
+                        call(BOARD, given) if args is None else call(given, *args)
+                    self.assertEqual(str(refused.exception), f"rules must be a list of engine.Rule, got {type(given).__name__}")
+        self.assertEqual(e.Board(("Ab", "Cd"), (1, 1, 1, 2)).names, ("Ab", "Cd"))
+        self.assertEqual(e.survivors(tuple(CASE), BOARD), e.survivors(CASE, BOARD))
+
+    def test_decoys_refuses_a_killer_off_the_board(self):
+        last = len(BOARD) - 1
+        for killer in (-1, last + 1, 99, -len(BOARD)):
+            with self.assertRaises(ValueError) as refused:
+                e.decoys(CASE, BOARD, killer)
+            self.assertEqual(str(refused.exception), f"killer must be from 0 to {last}, got {killer}")
+        for killer in (0, last):
+            self.assertIsInstance(e.decoys(CASE, BOARD, killer), list)
+
+    def test_a_table_of_the_wrong_kind_is_listed_not_raised(self):
+        for table in ([], None, "Tom", 5, (("Tom", ["the cat"]),)):
+            self.assertEqual(wording.check_riddles(table),
+                             [f"the riddle table must map names to lists of riddles, not {type(table).__name__}"])
+        for name in (5, None, b"Tom", ("Tom",), 2.5, True):
+            problems = wording.check_riddles({name: ["x"], "Tom": ["the cat"]})
+            self.assertEqual(problems, [f"names in the table must be text, not {type(name).__name__}"], repr(name))
+        # the names after one that is not text are still checked, each in its turn
+        after = wording.check_riddles({"tom": ["the cat"], "Ann": ["the cat"]})
+        self.assertEqual(len(after), 2)
+        self.assertEqual(wording.check_riddles({5: ["x"], "tom": ["the cat"], None: [], "Ann": ["the cat"]}),
+                         ["names in the table must be text, not int", after[0], "names in the table must be text, not NoneType", after[1]])
+
+    def test_a_riddle_table_in_memory_of_the_wrong_kind_is_refused(self):
+        cat = wording.Riddle("the cat")
+        for table in ({"Tom": "the cat"}, {"Tom": None}, {"Tom": cat}, {"Tom": [cat], "Ann": 5}):
+            with self.assertRaises(ValueError) as refused:
+                wording.riddles_for(table, "US")
+            kind = type(list(table.values())[-1]).__name__
+            self.assertEqual(str(refused.exception), f"the riddle table must map names to lists of wording.Riddle, got {kind}")
+        for riddle in ("the cat", None, {"riddle": "the cat"}):
+            with self.assertRaises(ValueError) as refused:
+                wording.riddles_for({"Tom": [cat, riddle]}, "US")
+            self.assertEqual(str(refused.exception), f"riddle must be a wording.Riddle, got {type(riddle).__name__}")
+        self.assertEqual(wording.riddles_for({"Tom": (cat,)}, "US"), {"Tom": [cat]})       # a tuple of riddles is taken
+
+    def test_a_riddle_of_the_wrong_kind_is_refused_whatever_the_rule(self):
+        for rule in (CASE[0], CASE[4], e.Rule("name", "contains", "A")):
+            for riddle in (5, b"the cat", ["the cat"]):
+                with self.assertRaises(ValueError) as refused:
+                    wording.sentence(rule, riddle)
+                self.assertEqual(str(refused.exception), f"a riddle is one piece of text, got {riddle!r}")
+            self.assertEqual(wording.sentence(rule), wording.sentence(rule, "anything at all"))
+
+    def test_rules_may_still_come_as_a_generator(self):
+        for call in (e.survivors, e.audit):
+            self.assertEqual(call((rule for rule in CASE), BOARD), call(CASE, BOARD))
+        self.assertEqual(e.decoys((rule for rule in CASE), BOARD, 1), [0])
+        self.assertEqual(e.case_to_json(BOARD, (rule for rule in CASE)), e.case_to_json(BOARD, CASE))
 
 
 if __name__ == "__main__":
