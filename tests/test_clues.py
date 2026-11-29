@@ -6,6 +6,7 @@ import dataclasses
 import functools
 import hashlib
 import json
+import os
 import random
 import string
 import unittest
@@ -463,6 +464,17 @@ def again(case):
 SEED_1_DIGEST = "137556d72462ebe54f823f82f81e0373a1f00c273d01f604be4942f2e7ad718b"
 
 
+def sweep(seeds):
+    """The seeds a sweep of make_case builds: every one of them in an ordinary run, and a tenth under mutmut.
+
+    Under mutmut the tests that reach a mutant run again for each one, and every mutant in the board builder, the
+    engine or the wording reaches make_case. The whole sweep, 200 seeds and 80 more with options, there overran the
+    mutation job's 20 minutes. A mutant is still killed by the cheaper tests and by the seeds left; the whole sweep
+    holds in every ordinary run, on each Python the tests run on. mutmut 3 sets MUTANT_UNDER_TEST through the whole
+    of its run, and no ordinary run sets it."""
+    return range(seeds // 10 if "MUTANT_UNDER_TEST" in os.environ else seeds)
+
+
 @functools.lru_cache(maxsize=None)
 def seed_1():
     """Seed 1's case at the defaults, made once, in the first test that asks: a fault that stops make_case fails that test."""
@@ -499,14 +511,24 @@ class MakeCase(unittest.TestCase):
         self.assertEqual(digest(self.case), SEED_1_DIGEST)
         self.assertEqual(len({digest(clues.make_case(shipped_table(), seed)) for seed in range(1, 21)}), 20)
 
+    def test_the_sweep_is_whole_in_every_ordinary_run(self):
+        # mutmut 3.6.0 sets MUTANT_UNDER_TEST through the whole of its run: "stats" while it learns which tests reach
+        # which code, "" for the clean run, "fail" for the forced failure, then each mutant's name. No ordinary run does.
+        with mock.patch.dict(os.environ):
+            os.environ.pop("MUTANT_UNDER_TEST", None)
+            self.assertEqual((sweep(200), sweep(20)), (range(200), range(20)))
+            for under in ("stats", "", "fail", "wrong_person.clues.x_make_case__mutmut_1"):
+                os.environ["MUTANT_UNDER_TEST"] = under
+                self.assertEqual((sweep(200), sweep(20)), (range(20), range(2)), under)
+
     def test_every_seed_builds_a_proved_case(self):
         for options in ({"shape": (1, 2, 6, 4)}, {"shape": (2, 2, 6, 4)}, {"clues": 4}, {"clues": 7}):
-            for seed in range(20):
+            for seed in sweep(20):
                 case = clues.make_case(shipped_table(), seed, **options)
                 self.assertEqual(len(case.rules), options.get("clues", 5) + 1, (options, seed))
                 self.assertEqual(len(case.board), {(1, 2, 6, 4): 48, (2, 2, 6, 4): 96}.get(options.get("shape"), 192))
                 clues.prove(again(case))
-        for seed in range(200):
+        for seed in sweep(200):
             case = clues.make_case(shipped_table(), seed)
             self.assertEqual((len(case.rules), case.seed), (6, seed))
             self.assertIn(sum(rule.match == "is" for rule in case.rules[:-1]), (1, 2), seed)
