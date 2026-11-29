@@ -166,13 +166,16 @@ def prove(case):
     and the person it strikes is the arrested person, who fits every clue; with the victim struck, as a solver strikes
     them for free, every clue is still needed; the victim is on the board and is neither the killer nor the arrested
     person. Each riddle clue is about the killer's line, or who is next to or near the killer, and never about the
-    arrested person. And with wording: each person a clue is about has a riddle, the riddles come in the order Case
-    gives, every rule prints (wording.sentence), and so do the arrest (wording.arrest) and the victim's riddle, neither
-    of which may hold the person's name, as no clue's riddle may.
+    arrested person or the killer. And with wording: each person a clue is about has a riddle, the riddles come in the
+    order Case gives, every rule prints (wording.sentence), and so do the arrest (wording.arrest) and the victim's
+    riddle, neither of which may hold the person's name, as no clue's riddle may. What build_board keeps to about
+    riddles is held again: the killer has no riddle, the victim's riddle is marked as one that may name a victim, no
+    name a riddle keeps off is on the board, and no one on the board is a near-twin of a person named by riddle.
 
     Parts of the wrong kind are refused as well: a case that is not a Case, a board that is not an engine.Board, rules
     that are not a tuple of engine.Rule, names that are not text, riddles that are not a tuple of (name,
-    wording.Riddle) pairs, and a seed that is not a whole number 0 or more.
+    wording.Riddle) pairs, a riddle's kept-off names that are not a tuple of text, and a seed that is not a whole
+    number 0 or more.
     """
     if not isinstance(case, Case):
         raise ValueError(f"case must be a clues.Case, got {_kind(case)}")
@@ -214,6 +217,8 @@ def prove(case):
                              "killer's line, or who is next to or near the killer")
         if rule.match == "is" and rule.value.upper() == board.upper[decoy]:
             raise ValueError(f"rule {number} is about the arrested person, whose riddle only the arrest prints")
+        if rule.match == "is" and rule.value.upper() == board.upper[killer]:
+            raise ValueError(f"rule {number} is about the killer, who is never named by riddle")
     report = engine.audit(rules, board)
     if len(report.survivors) != 1:
         raise ValueError(f"the case has {len(report.survivors)} answers; it must have one")
@@ -246,6 +251,8 @@ def prove(case):
             continue
         raise ValueError(f"the riddles must be a tuple of (name, wording.Riddle) pairs, got {got}")
     given = {name.upper(): riddle for name, riddle in riddles}
+    if board.upper[killer] in given:
+        raise ValueError(f"the killer, {board.names[killer]!r}, has a riddle in the case; the killer is never named by riddle")
     wanted = [board.names[victim], board.names[decoy]]
     for number, rule in enumerate(told, 1):
         if rule.match == "is":
@@ -259,6 +266,21 @@ def prove(case):
     if [name.upper() for name, _ in riddles] != [name.upper() for name in wanted]:
         raise ValueError(f"the riddles must be for {', '.join(map(repr, wanted))}, in that order; "
                          f"got {', '.join(repr(name) for name, _ in riddles)}")
+    # what build_board keeps to about riddles, held again here for a case made by any means
+    if given[board.upper[victim]].victim is not True:
+        raise ValueError(f"the victim's riddle, for {board.names[victim]!r}, is not marked as one that may name a victim")
+    on_board = {builder._plain(name): name for name in board.names}
+    for name, riddle in riddles:
+        kept = riddle.keep_off
+        if not isinstance(kept, tuple) or not all(isinstance(off, str) for off in kept):
+            got = _kind(kept) if not isinstance(kept, tuple) else f"{_kind(next(off for off in kept if not isinstance(off, str)))} in it"
+            raise ValueError(f"the riddle for {name!r} must keep off a tuple of names, got {got}")
+        for off in kept:
+            if builder._plain(off) in on_board:
+                raise ValueError(f"the riddle for {name!r} keeps {off!r} off the board, and {on_board[builder._plain(off)]!r} is on it")
+        for other in board.names:
+            if builder._plain(other) != builder._plain(name) and builder.near_twins(name, other):
+                raise ValueError(f"{name!r}, named by riddle, is a near-twin of {other!r}, who is on the board as well")
     for number, rule in enumerate(rules, 1):
         _printed(f"rule {number}", rule, given[rule.value.upper()].text if rule.match == "is" and number < len(rules) else None)
     arrested = given[board.upper[decoy]].text

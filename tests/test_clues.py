@@ -317,6 +317,13 @@ class Proof(unittest.TestCase):
         self.refused(changed(victim="Holly", riddles=(("Holly", HOLLY), ("Michael", MICHAEL))),
                      "rule 1 is needed only to strike the victim, whom a solver strikes for free")
 
+    def test_a_clue_needed_only_for_the_victim_is_refused_wherever_it_stands(self):
+        holly = {"victim": "Holly", "riddles": (("Holly", HOLLY), ("Michael", MICHAEL))}
+        self.refused(changed(rules=(HAND_RULES[1], HAND_RULES[0], HAND_RULES[2], NOTE), **holly),
+                     "rule 2 is needed only to strike the victim, whom a solver strikes for free")
+        self.refused(changed(rules=(HAND_RULES[1], HAND_RULES[2], HAND_RULES[0], NOTE), **holly),
+                     "rule 3 is needed only to strike the victim, whom a solver strikes for free")
+
     def test_a_case_with_two_notes_is_refused(self):
         self.refused(changed(rules=HAND_RULES[:3] + (R("name", "is", "Jack", False), NOTE)),
                      "the case holds 2 notes; it must hold one, as its last rule")
@@ -363,6 +370,65 @@ class Proof(unittest.TestCase):
         self.refused(changed(rules=page), "rule 1 points a riddle at the killer's page; a riddle clue is about the killer's line, or who is next to or near the killer")
         self.refused(changed(rules=(R("near", "is", "Michael", False),) + HAND_RULES[1:]),
                      "rule 1 is about the arrested person, whose riddle only the arrest prints")
+
+    def test_a_riddle_clue_is_judged_on_every_scope_and_in_every_letter_case(self):
+        about_holly = "rule 1 points a riddle at the killer's {}; a riddle clue is about the killer's line, or who is next to or near the killer"
+        for scope, positive in (("page", True), ("page", False), ("chapter", True), ("chapter", False), ("name", True)):
+            self.refused(changed(rules=(R(scope, "is", "Holly", positive),) + HAND_RULES[1:]), about_holly.format(scope))
+        # next to and near pass that check: these two fail later, for an answer too many
+        for scope in ("next_to", "near"):
+            self.refused(changed(rules=(R(scope, "is", "Holly", False),) + HAND_RULES[1:]), "the case has 2 answers; it must have one")
+        for michael in ("MICHAEL", "michael", "Michael"):
+            for scope in ("line", "near"):
+                self.refused(changed(rules=(R(scope, "is", michael, False),) + HAND_RULES[1:]),
+                             "rule 1 is about the arrested person, whose riddle only the arrest prints")
+
+    def test_names_are_matched_in_any_letter_case(self):
+        for case in (changed(killer="MAXWELL"), changed(victim="amber"), changed(decoy="MICHAEL"),
+                     changed(riddles=(("amber", AMBER), ("MICHAEL", MICHAEL), ("holly", HOLLY))),
+                     changed(rules=(R("line", "is", "HOLLY", False),) + HAND_RULES[1:])):
+            self.assertIs(clues.prove(case), case)
+
+    def test_what_the_board_builder_keeps_to_about_riddles_is_checked_again(self):
+        """A case made by hand is held to what build_board keeps to: the killer is never named by riddle, the victim's
+        riddle may name a victim, a riddle's kept-off names are off the board, and no one on it is a near-twin of a
+        person named by riddle."""
+        for maxwell in ("Maxwell", "maxwell"):
+            for at in (0, 2):
+                rules = list(HAND_RULES)
+                rules[at] = R("near", "is", maxwell, True)
+                self.refused(changed(rules=tuple(rules), riddles=HAND_CASE.riddles + (("Maxwell", HOLLY),)),
+                             f"rule {at + 1} is about the killer, who is never named by riddle")
+            self.refused(changed(riddles=HAND_CASE.riddles + ((maxwell.upper(), HOLLY),)),
+                         "the killer, 'Maxwell', has a riddle in the case; the killer is never named by riddle")
+        unmarked = wording.Riddle(AMBER.text, victim=False)
+        for victim in (unmarked, wording.Riddle(AMBER.text, victim=1)):
+            self.refused(changed(riddles=(("Amber", victim), ("Michael", MICHAEL), ("Holly", HOLLY))),
+                         "the victim's riddle, for 'Amber', is not marked as one that may name a victim")
+        # the arrested person's and a clue's riddle may be ones that may not name a victim
+        for riddles in ((("Amber", AMBER), ("Michael", wording.Riddle(MICHAEL.text, victim=False)), ("Holly", HOLLY)),
+                        (("Amber", AMBER), ("Michael", MICHAEL), ("Holly", wording.Riddle(HOLLY.text, victim=False)))):
+            case = changed(riddles=riddles)
+            self.assertIs(clues.prove(case), case)
+        # a kept-off name on the board, in any letter case, on any person's riddle
+        for at, off, on in ((2, "JACK", "Jack"), (0, "ruth", "Ruth"), (1, "Oscar", "Oscar")):
+            riddles = list(HAND_CASE.riddles)
+            name, riddle = riddles[at]
+            riddles[at] = (name, wording.Riddle(riddle.text, keep_off=("Zed", off)))
+            self.refused(changed(riddles=tuple(riddles)), f"the riddle for {name!r} keeps {off!r} off the board, and {on!r} is on it")
+        kept_off = (("Amber", AMBER), ("Michael", MICHAEL), ("Holly", wording.Riddle(HOLLY.text, keep_off=("Zed", "Hollie"))))
+        case = changed(riddles=kept_off)
+        self.assertIs(clues.prove(case), case)
+        for kept in (["Jack"], "Jack", (5,)):
+            riddles = (("Amber", AMBER), ("Michael", MICHAEL), ("Holly", wording.Riddle(HOLLY.text, keep_off=kept)))
+            got = type(kept).__name__ if not isinstance(kept, tuple) else "int in it"
+            self.refused(changed(riddles=riddles), f"the riddle for 'Holly' must keep off a tuple of names, got {got}")
+        # a near-twin of a person named by riddle on the board: of a clue's person, of the arrested person, of the victim
+        for twin, of in (("Holli", "Holly"), ("Michel", "Michael"), ("Ambers", "Amber")):
+            names = list(SMALL.names)
+            names[names.index("Oscar")] = twin
+            self.refused(changed(board=engine.Board(names, SMALL.shape)),
+                         f"{of!r}, named by riddle, is a near-twin of {twin!r}, who is on the board as well")
 
     def test_parts_of_the_wrong_kind_are_refused(self):
         self.refused(HAND_RULES, "case must be a clues.Case, got tuple")
@@ -515,6 +581,23 @@ class MakeCase(unittest.TestCase):
         # a board names five people a clue may be about, and no two clues are about one person
         self.refused("riddles asks for at least 6 riddle clues, and a board names 5 people a clue may be about",
                      shipped_table(), 1, clues=7, riddles=(6, 6), shape=(1, 2, 6, 4))
+
+    def test_each_end_of_the_clue_count_builds(self):
+        # seeds that build quickly at each end: 3 clues on seed 1, 9 on seed 0
+        for count, seed in ((3, 1), (9, 0)):
+            case = clues.make_case(shipped_table(), seed, clues=count)
+            self.assertEqual(len(case.rules), count + 1)
+            made = again(case)
+            self.assertIs(clues.prove(made), made)
+
+    def test_the_high_end_of_the_riddle_quota_is_kept(self):
+        # seed 8 at nine clues on a small board: allowed up to eight riddle clues, the walk takes two; held to one, one
+        options = {"clues": 9, "shape": (1, 2, 6, 4)}
+        for quota, held in (((1, 8), 2), ((1, 1), 1)):
+            case = clues.make_case(shipped_table(), 8, riddles=quota, **options)
+            self.assertEqual(sum(rule.match == "is" for rule in case.rules[:-1]), held, quota)
+            made = again(case)
+            self.assertIs(clues.prove(made), made)
 
     def test_the_riddle_quota_is_met(self):
         # at the defaults a case holds one riddle clue; asked for two, it holds two
