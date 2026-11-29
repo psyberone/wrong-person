@@ -178,7 +178,10 @@ pool's check moved into a function that build_board shares. E466 to E470
 take off REVIEW.md the names of the ways in this work unit added there.
 E471 and E472 are planted in tests/test_engine.py, in the helper that lists
 the ways in: they count the copies mutmut makes of a function, which turned
-the mutation job's first run red.
+the mutation job's first run red. E160, E200, E206 and E207 were written
+again in that unit too: their line still matched one in check_riddles after
+the name rule was lifted out, so they were planted where the rule no longer
+reads, and survived; they now plant in name_problem.
 """
 
 E, W, R, J, T = ("src/wrong_person/engine.py", "src/wrong_person/wording.py", "README.md",
@@ -742,7 +745,7 @@ FAULTS = [
      [(W, "name[0].isupper() and not plain.isupper()):", "name[0].isupper()):")]),
     ("E160 [u7] a name is checked with its accents still on",
      "test_engine.Wording.test_a_name_is_counted_in_its_plain_letters",
-     [(W, "        plain = _plain(name)\n", "        plain = name\n")]),
+     [(W, "    plain = _plain(name)\n    if not (plain.isascii()", "    plain = name\n    if not (plain.isascii()")]),
     ("E161 [u7] a name may be written in any letters, not only A to Z",
      "test_engine.Wording.test_a_name_with_letters_that_have_no_plain_form_is_refused",
      [(W, "if not (plain.isascii() and plain.isalpha()", "if not (plain.isalpha()")]),
@@ -891,7 +894,7 @@ FAULTS = [
     # ---- from the fifth re-check
     ("E200 [u7r6] a name is looked at with its ends trimmed, so a space or line break at its end passes",
      "test_engine.Wording.test_a_name_with_a_digit_a_sign_or_a_space_is_refused",
-     [(W, "        plain = _plain(name)\n", "        plain = _plain(name.strip())\n")]),
+     [(W, "    plain = _plain(name)\n    if not (plain.isascii()", "    plain = _plain(name.strip())\n    if not (plain.isascii()")]),
     ("E201 [u7r6] the refusal of a name looks past a space or line break at either end, and names nothing",
      "test_engine.Wording.test_a_name_with_a_digit_a_sign_or_a_space_is_refused",
      [(W, "for char in name\n", "for char in name.strip()\n")]),
@@ -910,10 +913,10 @@ FAULTS = [
      [(W, "if name and not _plain(name[0]):", "if odd is None and name and not _plain(name[0]):")]),
     ("E206 [u7r7] a name is looked at with line breaks trimmed from its ends, so one at its end passes",
      "test_engine.Wording.test_a_name_with_a_digit_a_sign_or_a_space_is_refused",
-     [(W, "        plain = _plain(name)\n", '        plain = _plain(name.strip("\\n"))\n')]),
+     [(W, "    plain = _plain(name)\n    if not (plain.isascii()", '    plain = _plain(name.strip("\\n"))\n    if not (plain.isascii()')]),
     ("E207 [u7r7] a name is looked at with tabs trimmed from its ends, so one at its end passes",
      "test_engine.Wording.test_a_name_with_a_digit_a_sign_or_a_space_is_refused",
-     [(W, "        plain = _plain(name)\n", '        plain = _plain(name.strip("\\t"))\n')]),
+     [(W, "    plain = _plain(name)\n    if not (plain.isascii()", '    plain = _plain(name.strip("\\t"))\n    if not (plain.isascii()')]),
     ("E208 [u7r7] the refusal of a name looks past line breaks at its ends, and names nothing",
      "test_engine.Wording.test_a_name_with_a_digit_a_sign_or_a_space_is_refused",
      [(W, "for char in name\n", 'for char in name.strip("\\n")\n')]),
