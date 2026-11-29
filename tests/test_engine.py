@@ -1718,6 +1718,8 @@ KINDS = {
     "list": lambda value: isinstance(value, list),                  # a list or a tuple
     "text": lambda value: isinstance(value, str),
     "text or bytes": lambda value: isinstance(value, (str, bytes)),
+    "text or nothing": lambda value: value is None or isinstance(value, str),
+    "map": lambda value: isinstance(value, dict),
     "whole number": lambda value: type(value) is int,
     "true or false": lambda value: type(value) is bool,
     "none of these": lambda value: False,
@@ -1746,12 +1748,25 @@ WAYS_IN = [
     ("case_to_json", e.case_to_json, [(BOARD, "none of these", "board must be an engine.Board", "type"),
                                       (CASE, "rules", "rules must be", "type")]),
     ("case_from_json", e.case_from_json, [(e.case_to_json(BOARD, CASE), "text or bytes", "a saved case must be text", "type")]),
+    # A path may be text or a path; None reads the shipped table.
+    ("load_riddles", wording.load_riddles, [(None, "text or nothing", "a riddle table's path must be text or a path", "type")]),
+    # A code that is not text is quoted, as test_a_wrong_code_is_refused pins it.
+    ("counts_for", wording.counts_for, [(wording.Riddle("the cat"), "none of these", "riddle must be a wording.Riddle", "type"),
+                                        ("US", "text", "", "value")]),
+    ("riddles_for", wording.riddles_for, [({"Tom": [wording.Riddle("the cat")]}, "map", "the riddle table must map", "type"),
+                                          ("US", "text", "", "value")]),
+    # Nothing as a riddle is refused only where a riddle is needed, in its own words.
+    ("sentence", wording.sentence, [(e.Rule("line", "is", "Michael"), "none of these", "rule must be an engine.Rule", "type"),
+                                    (RIDDLE, "text or nothing", "a riddle is one piece of text", "value")]),
+    ("arrest", wording.arrest, [(RIDDLE, "text or nothing", "a riddle is one piece of text", "value")]),
 ]
 # Public, and taking what they are given as the ways in made it: they check little (REVIEW.md).
 HELPERS = {"matches", "holds", "letters", "Board.index", "Board.cells"}
 # Records the package makes and hands out.
-RECORDS = {"Audit"}
-MODULES = (e,)
+RECORDS = {"Audit", "Riddle"}
+# A riddle table in memory has its problems listed, not raised (REVIEW.md): test_a_table_of_the_wrong_kind_is_listed_not_raised.
+LISTED = {"check_riddles"}
+MODULES = (e, wording)
 
 
 def public_callables(module):
@@ -1803,12 +1818,14 @@ class WrongKinds(unittest.TestCase):
                                              f"rules must be engine.Rule, got {type(value).__name__}")
 
     def test_every_public_name_has_a_row_or_is_a_helper(self):
-        named = {label for label, _, _ in WAYS_IN} | HELPERS | RECORDS
+        named = {label for label, _, _ in WAYS_IN} | HELPERS | RECORDS | LISTED
         for module in MODULES:
             self.assertLessEqual(public_callables(module), named, module.__name__)
         self.assertEqual(public_callables(e), {"Audit", "Board", "Board.cells", "Board.index", "Rule", "Rule.from_list",
                                                "audit", "case_from_json", "case_to_json", "decoys", "holds", "matches",
                                                "rule_space", "survivors"})
+        self.assertEqual(public_callables(wording), {"Riddle", "arrest", "check_riddles", "counts_for", "letters", "load_riddles",
+                                                     "riddles_for", "sentence"})
 
     def test_a_board_refuses_text_as_its_names(self):
         for names in ("Ab", b"Ab", bytearray(b"Ab")):
@@ -1819,6 +1836,40 @@ class WrongKinds(unittest.TestCase):
             e.Board(5, (1, 1, 1, 2))
         self.assertEqual(str(refused.exception), "names must be a list of names, not int")
         self.assertEqual(e.Board(iter(["Ab", "Cd"]), (1, 1, 1, 2)).names, ("Ab", "Cd"))     # walked once, as before
+
+    def test_a_table_of_the_wrong_kind_is_listed_not_raised(self):
+        for table in ([], None, "Tom", 5, (("Tom", ["the cat"]),)):
+            self.assertEqual(wording.check_riddles(table),
+                             [f"the riddle table must map names to lists of riddles, not {type(table).__name__}"])
+        for name in (5, None, b"Tom", ("Tom",), 2.5, True):
+            problems = wording.check_riddles({name: ["x"], "Tom": ["the cat"]})
+            self.assertEqual(problems, [f"names in the table must be text, not {type(name).__name__}"], repr(name))
+        # the names after one that is not text are still checked, each in its turn
+        after = wording.check_riddles({"tom": ["the cat"], "Ann": ["the cat"]})
+        self.assertEqual(len(after), 2)
+        self.assertEqual(wording.check_riddles({5: ["x"], "tom": ["the cat"], None: [], "Ann": ["the cat"]}),
+                         ["names in the table must be text, not int", after[0], "names in the table must be text, not NoneType", after[1]])
+
+    def test_a_riddle_table_in_memory_of_the_wrong_kind_is_refused(self):
+        cat = wording.Riddle("the cat")
+        for table in ({"Tom": "the cat"}, {"Tom": None}, {"Tom": cat}, {"Tom": [cat], "Ann": 5}):
+            with self.assertRaises(ValueError) as refused:
+                wording.riddles_for(table, "US")
+            kind = type(list(table.values())[-1]).__name__
+            self.assertEqual(str(refused.exception), f"the riddle table must map names to lists of wording.Riddle, got {kind}")
+        for riddle in ("the cat", None, {"riddle": "the cat"}):
+            with self.assertRaises(ValueError) as refused:
+                wording.riddles_for({"Tom": [cat, riddle]}, "US")
+            self.assertEqual(str(refused.exception), f"riddle must be a wording.Riddle, got {type(riddle).__name__}")
+        self.assertEqual(wording.riddles_for({"Tom": (cat,)}, "US"), {"Tom": [cat]})       # a tuple of riddles is taken
+
+    def test_a_riddle_of_the_wrong_kind_is_refused_whatever_the_rule(self):
+        for rule in (CASE[0], CASE[4], e.Rule("name", "contains", "A")):
+            for riddle in (5, b"the cat", ["the cat"]):
+                with self.assertRaises(ValueError) as refused:
+                    wording.sentence(rule, riddle)
+                self.assertEqual(str(refused.exception), f"a riddle is one piece of text, got {riddle!r}")
+            self.assertEqual(wording.sentence(rule), wording.sentence(rule, "anything at all"))
 
     def test_rules_may_still_come_as_a_generator(self):
         for call in (e.survivors, e.audit):

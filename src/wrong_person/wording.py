@@ -6,10 +6,13 @@ person's riddle to sentence(), which prints "The singer of Thriller is ..." and
 never the name. Change any sentence here and no logic moves.
 """
 import json
+import os
 import re
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
+
+from . import engine
 
 PATTERN = {"contains": "containing", "begins": "beginning with", "ends": "ending in"}
 OWN = {
@@ -89,11 +92,21 @@ def _unprinted(text):
                  or any(low <= ord(char) <= high for low, high in _IGNORABLE)), None)
 
 
+def _kind(given):
+    """The name of what came, for a message: its type's name, never the value."""
+    return type(given).__name__
+
+
+def _text_or_none(riddle):
+    """A riddle given as something other than text, or nothing, is refused with a ValueError."""
+    if riddle is not None and not isinstance(riddle, str):
+        raise ValueError(f"a riddle is one piece of text, got {riddle!r}")
+
+
 def _riddle(riddle):
     """The riddle, if it is one: some text that can go on a page. Nothing, blank text,
     text holding a character that cannot go on a page, and anything else are refused."""
-    if riddle is not None and not isinstance(riddle, str):
-        raise ValueError(f"a riddle is one piece of text, got {riddle!r}")
+    _text_or_none(riddle)
     if not riddle or not riddle.strip():
         raise ValueError("a named person is only ever printed as a riddle, and none was given")
     hidden = _unprinted(riddle)
@@ -137,7 +150,13 @@ def sentence(rule, riddle=None):
     sentence, so a case must hold only one, about the person the police
     arrested; nothing here can check that. Its positive twin would name the
     killer outright, so it is refused.
+
+    A rule that is not an engine.Rule, and a riddle that is neither text nor None,
+    are refused with a ValueError whatever the rule, even where no riddle is printed.
     """
+    if not isinstance(rule, engine.Rule):
+        raise ValueError(f"rule must be an engine.Rule, got {_kind(rule)}")
+    _text_or_none(riddle)
     yes = rule.positive
     if rule.match == "is":
         if rule.scope == "name":
@@ -192,7 +211,11 @@ def load_riddles(path=None):
     A word is a run of letters, and a capital a letter of category Lu or Lt, both by
     Unicode 3.2's tables as _plain reads them, so a table gives the same records on
     every Python.
+
+    A path that is neither text nor a path (os.PathLike) is refused with a ValueError.
     """
+    if path is not None and not isinstance(path, (str, os.PathLike)):
+        raise ValueError(f"a riddle table's path must be text or a path, got {_kind(path)}")
     path = Path(__file__).with_name("riddles.json") if path is None else Path(path)
     outermost, repeats = [], {}
 
@@ -263,7 +286,11 @@ def check_riddles(table):
     then its text as a plain line's is.
 
     Whether a riddle is easy, and whether it points to one person only, is on the author.
+    A table that is not a dict is one problem, and so is each name that is not text;
+    nothing else is checked of that name.
     """
+    if not isinstance(table, dict):
+        return [f"the riddle table must map names to lists of riddles, not {_kind(table)}"]
     problems, seen, plain_names = [], {}, {}
 
     def broken(name, plain):
@@ -280,6 +307,9 @@ def check_riddles(table):
         return None
 
     for name, lines in table.items():
+        if not isinstance(name, str):
+            problems.append(f"names in the table must be text, not {_kind(name)}")
+            continue
         plain = _plain(name)
         rule = broken(name, plain)
         if rule is not None:
@@ -326,10 +356,12 @@ def counts_for(riddle, code):
     For a place: the riddle has no places, or names the place, or names a group the
     place is in. For a group: the riddle counts for every place in it, so a riddle for
     Scotland alone does not count for GB. A code that is not one of PLACES or GROUPS,
-    UK among them, is refused with a ValueError. The riddle is taken as load_riddles
-    made it, and not checked again.
+    UK among them, is refused with a ValueError, and so is a riddle that is not a
+    wording.Riddle. The riddle is taken as load_riddles made it, and not checked again.
     """
     _refuse_a_wrong(code)
+    if not isinstance(riddle, Riddle):
+        raise ValueError(f"riddle must be a wording.Riddle, got {_kind(riddle)}")
     if riddle.places is None:
         return True
     return all(any(place == named or place in GROUPS.get(named, ()) for named in riddle.places)
@@ -341,9 +373,15 @@ def riddles_for(table, code):
 
     `table` is what load_riddles gave. A name left with no riddle is left out, and the
     table given is not changed. A wrong code is refused as counts_for refuses it, even
-    when the table is empty.
+    when the table is empty; then a table that is not a dict of lists (or tuples) of
+    wording.Riddle is refused with a ValueError.
     """
     _refuse_a_wrong(code)
+    if not isinstance(table, dict):
+        raise ValueError(f"the riddle table must map names to lists of wording.Riddle, got {_kind(table)}")
+    for riddles in table.values():
+        if not isinstance(riddles, (list, tuple)):
+            raise ValueError(f"the riddle table must map names to lists of wording.Riddle, got {_kind(riddles)}")
     kept = {name: [riddle for riddle in riddles if counts_for(riddle, code)] for name, riddles in table.items()}
     return {name: riddles for name, riddles in kept.items() if riddles}
 
