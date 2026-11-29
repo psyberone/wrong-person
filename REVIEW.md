@@ -75,8 +75,8 @@ module, or one of a few plain words that the test holds.
 It needs nothing outside Python's standard library. It prints nothing, writes no
 file and uses no network. `src/wrong_person/__init__.py` holds nothing but a line
 about the package; the rest is `src/wrong_person/engine.py`,
-`src/wrong_person/wording.py`, `src/wrong_person/builder.py`, the riddle table
-and the name pool.
+`src/wrong_person/wording.py`, `src/wrong_person/builder.py`,
+`src/wrong_person/clues.py`, the riddle table and the name pool.
 
 Comes in, from the program that calls it:
 

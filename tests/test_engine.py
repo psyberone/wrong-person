@@ -18,7 +18,7 @@ import unittest.mock
 from pathlib import Path
 
 import wrong_person
-from wrong_person import builder
+from wrong_person import builder, clues
 from wrong_person import engine as e
 from wrong_person import wording
 
@@ -1786,6 +1786,8 @@ WAYS_IN = [
       (None, "text or nothing", "killer_initial must be one letter A to Z", "type"),
       (1, "whole number", "extras must be a whole number 0 or more", "type"),
       (None, "list or nothing", "names must be a list of names", "type")]),
+    ("candidates", clues.candidates, [(BOARD, "none of these", "board must be an engine.Board", "type"),
+                                      (["Ruth"], "list", "named people must be a list or a tuple", "value")]),
 ]
 # Public, and taking what they are given as the ways in made it: they check little (REVIEW.md).
 HELPERS = {"matches", "holds", "letters", "Board.index", "Board.cells"}
@@ -1850,7 +1852,7 @@ class WrongKinds(unittest.TestCase):
 
     def test_every_public_name_has_a_row_or_is_a_helper(self):
         named = {label for label, _, _ in WAYS_IN} | HELPERS | RECORDS | LISTED
-        self.assertLessEqual({e, wording, builder}, set(MODULES))
+        self.assertLessEqual({e, wording, builder, clues}, set(MODULES))
         for module in MODULES:
             self.assertLessEqual(public_callables(module), named, module.__name__)
         self.assertEqual(public_callables(e), {"Audit", "Board", "Board.cells", "Board.index", "Rule", "Rule.from_list",
@@ -1859,6 +1861,7 @@ class WrongKinds(unittest.TestCase):
         self.assertEqual(public_callables(wording), {"Riddle", "arrest", "check_riddles", "counts_for", "letters", "load_riddles",
                                                      "riddles_for", "sentence", "name_problem", "fold"})
         self.assertEqual(public_callables(builder), {"load_names", "near_twins", "build_board", "Setup"})
+        self.assertEqual(public_callables(clues), {"candidates"})
 
     def test_the_copies_mutmut_makes_are_not_ways_in(self):
         # mutmut, which the mutation job runs, puts each mutant of a function beside it, under a name with "__mutmut_" in it

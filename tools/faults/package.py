@@ -187,6 +187,12 @@ boards compared by value, a negative seed, an excluded name that dropped riddles
 a draw that fell short, the list of the package's modules, the order of the pool
 and the encoding it is read in. E493 adds a module to the package. Written
 again for those changes: E331, E392 to E394, E436, E466 and E467.
+
+E496 and on came with clue selection, src/wrong_person/clues.py: the clues a
+case may use, the walk that picks them, the proof every case passes before it
+is handed over, and a whole case from a seed (issues #10, #9 and #2). They
+carry the tag `u11` for the work unit. The AI coding assistant planted them
+against its own change: one or more for each case its tests hold.
 """
 
 E, W, R, J, T = ("src/wrong_person/engine.py", "src/wrong_person/wording.py", "README.md",
@@ -199,6 +205,8 @@ BN = "test_builder.Names."
 BB = "test_builder.BuildBoard."
 RW, RVF = "REVIEW.md", "test_review.ReviewPage."
 TE = "tests/test_engine.py"
+C = "src/wrong_person/clues.py"
+CV = "test_clues.Vocabulary."
 
 FAULTS = [
     # ---- behaviour that was right but unpinned
@@ -1841,4 +1849,68 @@ FAULTS = [
     ("E495 [u10r] a name pool is read in another encoding than UTF-8",
      BN + "test_a_pool_of_ones_own_is_checked",
      [(B, 'path.read_text(encoding="utf-8")', 'path.read_text(encoding="latin-1")')]),
+    # ---- work unit 11: the clues a case may use
+    ("E496 [u11] a crime word is left out",
+     CV + "test_the_crime_words_are_short_and_plain",
+     [(C, '"GRAVE", "CRYPT")', '"GRAVE")')]),
+    ("E497 [u11] a crime word holds a letter twice",
+     CV + "test_the_crime_words_are_short_and_plain",
+     [(C, '("RIP", "GUN",', '("TRUST", "GUN",')]),
+    ("E498 [u11] a crime word is longer than five letters",
+     CV + "test_the_crime_words_are_short_and_plain",
+     [(C, '"KNIFE", "GUILT",', '"KNIFES", "GUILT",')]),
+    ("E499 [u11] the letter sets leave out Z",
+     CV + "test_the_crime_words_are_short_and_plain",
+     [(C, "LETTER_SETS = tuple(string.ascii_uppercase) + CRIME_WORDS", "LETTER_SETS = tuple(string.ascii_uppercase[:-1]) + CRIME_WORDS")]),
+    ("E500 [u11] the letter sets put the crime words first",
+     CV + "test_the_crime_words_are_short_and_plain",
+     [(C, "LETTER_SETS = tuple(string.ascii_uppercase) + CRIME_WORDS", "LETTER_SETS = CRIME_WORDS + tuple(string.ascii_uppercase)")]),
+    ("E501 [u11] a riddle clue may point at a whole page",
+     CV + "test_candidates_follow_the_rules_of_a_clue",
+     [(C, 'RIDDLE_SCOPES = ("line", "next_to", "near")', 'RIDDLE_SCOPES = ("line", "page", "next_to", "near")')]),
+    ("E502 [u11] the note is a clue a case may use",
+     CV + "test_candidates_follow_the_rules_of_a_clue",
+     [(C, 'RIDDLE_SCOPES = ("line", "next_to", "near")', 'RIDDLE_SCOPES = ("name", "line", "next_to", "near")')]),
+    ("E503 [u11] no riddle clue may say who is near the killer",
+     CV + "test_candidates_follow_the_rules_of_a_clue",
+     [(C, 'RIDDLE_SCOPES = ("line", "next_to", "near")', 'RIDDLE_SCOPES = ("line", "next_to")')]),
+    ("E504 [u11] no clue is about a person named by riddle",
+     CV + "test_candidates_follow_the_rules_of_a_clue",
+     [(C, 'if rule.match != "is" or rule.scope in RIDDLE_SCOPES)', 'if rule.match != "is")')]),
+    ("E505 [u11] the clues a case may use come as a list",
+     CV + "test_candidates_follow_the_rules_of_a_clue",
+     [(C, "    return tuple(rule for rule in engine.rule_space(", "    return list(rule for rule in engine.rule_space(")]),
+    ("E506 [u11] the clues a case may use use only the letters A to Z",
+     CV + "test_candidates_follow_the_rules_of_a_clue",
+     [(C, "engine.rule_space(board, LETTER_SETS, named)", "engine.rule_space(board, LETTER_SETS[:26], named)")]),
+    ("E507 [u11] the clues a case may use come in another order",
+     CV + "test_candidates_follow_the_rules_of_a_clue",
+     [(C, "for rule in engine.rule_space(board, LETTER_SETS, named)", "for rule in reversed(engine.rule_space(board, LETTER_SETS, named))")]),
+    ("E508 [u11] the named people may be one piece of text, walked as letters",
+     WK + "test_every_way_in_refuses_the_wrong_kind_with_a_value_error",
+     [(C, "engine.rule_space(board, LETTER_SETS, named)", "engine.rule_space(board, LETTER_SETS, list(named))")]),
+    ("E509 [u11] a rule against is held as the rule for",
+     CV + "test_a_mask_says_what_the_engine_says",
+     [(C, "masks.append(hit if rule.positive else everyone & ~hit)", "masks.append(hit)")]),
+    ("E510 [u11] a rule against sets bits past the last suspect",
+     CV + "test_a_mask_says_what_the_engine_says",
+     [(C, "masks.append(hit if rule.positive else everyone & ~hit)", "masks.append(hit if rule.positive else (everyone << 1 | 1) & ~hit)")]),
+    ("E511 [u11] who is next to or near a suspect counts the suspect",
+     CV + "test_a_mask_says_what_the_engine_says",
+     [(C, "[sum(1 << j for j in board.cells(scope, i)) for i", "[sum(1 << j for j in board.cells(scope, i)) | 1 << i for i")]),
+    ("E512 [u11] the names that match are kept by letters alone, whatever the match",
+     CV + "test_a_mask_says_what_the_engine_says",
+     [(C, "        key = (rule.match, rule.value)\n", "        key = rule.value\n")]),
+    ("E513 [u11] the survivors come as a list",
+     CV + "test_a_mask_says_what_the_engine_says",
+     [(C, "    return tuple(masks)\n", "    return masks\n")]),
+    ("E514 [u11] names are matched with their small letters",
+     CV + "test_a_mask_says_what_the_engine_says",
+     [(C, "for j, name in enumerate(board.upper) if engine.matches(", "for j, name in enumerate(board.names) if engine.matches(")]),
+    ("E515 [u11] a public function of the clues has no row of its ways in",
+     WK + "test_every_public_name_has_a_row_or_is_a_helper",
+     [(C, "def _masks(board, rules):\n", "def spare(given):\n    return given\n\n\ndef _masks(board, rules):\n")]),
+    ("E516 [u11] the review page does not name the clues' file",
+     RVF + "test_every_file_that_takes_data_in_or_out_is_named",
+     [(RW, "`src/wrong_person/clues.py`, the riddle table", "the clues, the riddle table")]),
 ]
