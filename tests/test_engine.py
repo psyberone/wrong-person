@@ -9,6 +9,7 @@ import random
 import subprocess
 import sys
 import tempfile
+import types
 import unicodedata
 import unittest
 import unittest.mock
@@ -1790,17 +1791,20 @@ MODULES = (e, wording, builder)
 
 def public_callables(module):
     """Every public function and class the module defines, and each public method of those classes, by its name in the
-    module. A method that takes nothing but what it is called on takes nothing in, so it is left out."""
+    module. A method that takes nothing but what it is called on takes nothing in, so it is left out, and so are the copies
+    of a function that mutmut makes beside it, whose names hold "__mutmut_"."""
     found = set()
     for name in dir(module):
         thing = getattr(module, name)
-        if name.startswith("_") or not callable(thing) or getattr(thing, "__module__", None) != module.__name__:
+        if (name.startswith("_") or "__mutmut_" in name or not callable(thing)
+                or getattr(thing, "__module__", None) != module.__name__):
             continue
         found.add(name)
         if isinstance(thing, type):
             for part in vars(thing):
                 method = getattr(thing, part)
-                if not part.startswith("_") and callable(method) and list(inspect.signature(method).parameters) != ["self"]:
+                if (not part.startswith("_") and "__mutmut_" not in part and callable(method)
+                        and list(inspect.signature(method).parameters) != ["self"]):
                     found.add(f"{name}.{part}")
     return found
 
@@ -1846,6 +1850,13 @@ class WrongKinds(unittest.TestCase):
         self.assertEqual(public_callables(wording), {"Riddle", "arrest", "check_riddles", "counts_for", "letters", "load_riddles",
                                                      "riddles_for", "sentence", "name_problem", "fold"})
         self.assertEqual(public_callables(builder), {"load_names", "near_twins", "build_board", "Setup"})
+
+    def test_the_copies_mutmut_makes_are_not_ways_in(self):
+        # mutmut, which the mutation job runs, puts each mutant of a function beside it, under a name with "__mutmut_" in it
+        module = types.ModuleType("made_up")
+        exec("def ask(x): pass\ndef x_ask__mutmut_1(x): pass\ndef x_ask__mutmut_orig(x): pass\n"
+             "class Desk:\n    def ring(self, x): pass\n    def x\u01c1Desk\u01c1ring__mutmut_1(self, x): pass\n", vars(module))
+        self.assertEqual(public_callables(module), {"ask", "Desk", "Desk.ring"})
 
     def test_a_board_refuses_text_as_its_names(self):
         for names in ("Ab", b"Ab", bytearray(b"Ab")):

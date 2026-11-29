@@ -176,6 +176,9 @@ board builder, src/wrong_person/builder.py, and the name pool it reads,
 src/wrong_person/names.json; E371, E378 and E379 were written again when the
 pool's check moved into a function that build_board shares. E466 to E470
 take off REVIEW.md the names of the ways in this work unit added there.
+E471 and E472 are planted in tests/test_engine.py, in the helper that lists
+the ways in: they count the copies mutmut makes of a function, which turned
+the mutation job's first run red.
 """
 
 E, W, R, J, T = ("src/wrong_person/engine.py", "src/wrong_person/wording.py", "README.md",
@@ -187,6 +190,7 @@ WK = "test_engine.WrongKinds."
 BN = "test_builder.Names."
 BB = "test_builder.BuildBoard."
 RW, RVF = "REVIEW.md", "test_review.ReviewPage."
+TE = "tests/test_engine.py"
 
 FAULTS = [
     # ---- behaviour that was right but unpinned
@@ -1753,4 +1757,10 @@ FAULTS = [
     ("E470 [u10] the review page does not name wording.fold",
      RVF + "test_every_function_the_page_names_is_in_the_package",
      [(RW, "`wording.name_problem` and `wording.fold`;", "`wording.name_problem` and folding;")]),
+    ("E471 [u10] the copies mutmut makes of a function are counted as ways in",
+     WK + "test_the_copies_mutmut_makes_are_not_ways_in",
+     [(TE, '        if (name.startswith("_") or "__mutmut_" in name or not callable(thing)', '        if (name.startswith("_") or not callable(thing)')]),
+    ("E472 [u10] the copies mutmut makes of a method are counted as ways in",
+     WK + "test_the_copies_mutmut_makes_are_not_ways_in",
+     [(TE, 'if (not part.startswith("_") and "__mutmut_" not in part and callable(method)', 'if (not part.startswith("_") and callable(method)')]),
 ]
