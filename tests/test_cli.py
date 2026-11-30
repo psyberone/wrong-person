@@ -9,6 +9,7 @@ import functools
 import io
 import json
 import os
+import re
 import runpy
 import subprocess
 import sys
@@ -40,6 +41,81 @@ SMALL_TABLE = {
     "Lionel": [{"riddle": "the one who walks dogs", "level": "medium"}]}
 US_ONLY, MEDIUM = {"Gideon", "Hazel", "Ivor"}, {"Jasper", "Kitty", "Lionel"}
 SMALL_SHAPE = ("1", "2", "6", "4")
+# What `wrong-person show` prints for case 1, made with the shipped files
+SHEET_1 = "\n".join([
+    ('The artist who drew Rose on the Titanic was found dead. Police have arrested the killer doll from '
+     "Child's Play."),
+    '',
+    ('Every clue is true of the killer. A list of letters means any one of them. A name contains a letter '
+     'wherever it appears, its capital first letter included. Clues about a line, page or chapter count '
+     "the killer's own name too. Next to: immediately left or right on the same line. Near: touching in "
+     'any direction, diagonals included, on the same page. Next to and near clues are about other names, '
+     "never the killer's own."),
+    '',
+    'Clues',
+    "1. There is a name containing M on the killer's line.",
+    "2. The killer's name contains C, O or P.",
+    '3. The killer is next to a name ending in N.',
+    "4. The Friends character who asks 'How you doin'?' is not near the killer.",
+    '5. The killer is not near any name containing S.',
+    '6. The police arrested the wrong person.',
+    '',
+    'Chapter 1, page 1',
+    'Wanda      Thelma     Ivy        Paul',
+    'Quentin    Sally      Lauren     Elaine',
+    'Ashley     Kimberly   Valerie    Adam',
+    'Mary       Philip     Gail       David',
+    'Whitney    Eugene     Gilbert    Peter',
+    'Patricia   Trevor     Stanley    Olive',
+    'Thomas     Anthony    Susan      Claire',
+    'Bruce      Hector     Mildred    Dennis',
+    'Rachel     Cecil      Julia      Una',
+    'Harry      Megan      Caroline   Victor',
+    'Beatrice   Ringo      Joey       Owen',
+    'Edith      Ralph      Daniel     Anita',
+    '',
+    'Chapter 1, page 2',
+    'Donald     Wendy      Sylvia     Marion',
+    'Phoebe     Warren     Vincent    Henry',
+    'Gwen       Richard    Evelyn     Hilda',
+    'Clifford   Frederick  Colin      Elijah',
+    'Gareth     Ryan       Leonard    Rebecca',
+    'Bethany    Brenda     Sheila     Dylan',
+    'Kevin      Ella       Pauline    Barbara',
+    'Maxwell    Jeffrey    Graham     Arthur',
+    'Douglas    Doris      Wesley     Sandra',
+    'Constance  Bradley    Edward     Gary',
+    'Nathan     Tracy      Agnes      Cynthia',
+    'Brian      Simon      Emily      Sophia',
+    '',
+    'Chapter 2, page 1',
+    'Nancy      Roger      Grace      Russell',
+    'Gabriel    Leah       Stella     Sebastian',
+    'Edgar      Pamela     Lillian    Gerald',
+    'Patrick    Shirley    Miriam     Isaac',
+    'Maureen    Kelly      Linda      Audrey',
+    'Samuel     Ronald     Aidan      Emma',
+    'Nigel      Malcolm    Penelope   Nicole',
+    'Timothy    Adrian     Albert     Jasmine',
+    'Clara      Wilfred    Kyle       Dale',
+    'Terence    Katherine  Ivan       Lynn',
+    'Matthew    Fiona      Alfred     Jack',
+    'Abigail    Harold     Natalie    Luke',
+    '',
+    'Chapter 2, page 2',
+    'Alan       Zoe        Lucas      Sharon',
+    'Angela     Ursula     Teresa     George',
+    'Camilla    Joyce      Maria      Marcus',
+    'Karen      Blake      Sean       Harvey',
+    'Robin      Helen      Gregory    Violet',
+    'Jane       Chucky     Norman     Vanessa',
+    'Ian        Zachary    Noah       Holly',
+    'Walter     Neil       Jean       Heather',
+    'Melissa    Andrea     Edmund     Beverly',
+    'Gillian    Joseph     Reginald   Bridget',
+    'Deborah    Martha     Winifred   Naomi',
+    'Percy      Yvonne     Esther     Rosalind',
+]) + "\n"
 
 
 def run(argv):
@@ -75,6 +151,12 @@ class Made(unittest.TestCase):
         names = json.loads(shipped("names.json"))["names"][:80]
         cls.pool.write_text(json.dumps({"names": names}), encoding="utf-8")
         cls.pool_names = set(names)
+
+    def write(self, name, text):
+        """A saved case written to a file of the class's folder -> its path, as text."""
+        path = self.where / name
+        path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
+        return str(path)
 
     def small(self, *options, seed="0"):
         """`case` on the small table and board, with these options -> the record read back from what it printed."""
@@ -318,12 +400,6 @@ def loads_words(text):
 class Check(Made):
     """`wrong-person check FILE` proves a saved case and, when the files it was made from are the ones at hand, rebuilds it."""
 
-    def write(self, name, text):
-        """A saved case written to a file of the class's folder -> its path, as text."""
-        path = self.where / name
-        path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
-        return str(path)
-
     def case_1(self):
         return casefile.load(ran("case", "1")[1])
 
@@ -399,6 +475,88 @@ class Check(Made):
         self.assertEqual(run(["check", path, "--riddle-table", str(self.table), "--name-pool", str(self.pool)]),
                          (0, f"{path}: proved, and rebuilt the same from seed 0\n", ""))
         self.refused(["check", path, "--name-pool", str(self.where / "missing.json")], 1, "cannot read ")
+
+
+
+class Show(Made):
+    """`wrong-person show FILE` prints a saved case to solve by hand: the premise, the rules, the clues and the board."""
+
+    def shown(self, seed):
+        """What show prints for `seed`'s case, made with the shipped files -> (the record, the text)."""
+        path = self.write(f"show{seed}.json", ran("case", str(seed))[1])
+        code, out, err = run(["show", path])
+        self.assertEqual((code, err), (0, ""))
+        return casefile.load(Path(path).read_bytes()), out
+
+    def test_case_1_is_shown_as_the_sheet_says(self):
+        self.assertEqual(self.shown(1)[1], SHEET_1)
+
+    def test_the_sheet_is_made_of_the_wordings_own_lines(self):
+        saved, out = self.shown(1)
+        case = saved.case
+        riddles = dict(case.riddles)
+        premise, rules, clue_lines, *pages = out.split("\n\n")
+        self.assertEqual(premise, f"{riddles[case.victim].text[0].upper()}{riddles[case.victim].text[1:]} was found dead. "
+                                  f"{wording.arrest(riddles[case.decoy].text)}")
+        self.assertEqual(rules, wording.RULES_TEXT)
+        told = [wording.sentence(rule, riddles[rule.value].text if rule.match == "is" else None) for rule in case.rules]
+        self.assertEqual(clue_lines, "Clues\n" + "\n".join(f"{at}. {line}" for at, line in enumerate(told, 1)))
+        self.assertEqual(told[-1], wording.NOTE)
+        chapters, per_chapter, lines, per_line = case.board.shape
+        self.assertEqual(len(pages), chapters * per_chapter)
+        names = iter(case.board.names)
+        for at, page in enumerate(pages):
+            heading, *rows = page.rstrip("\n").split("\n")
+            self.assertEqual(heading, f"Chapter {at // per_chapter + 1}, page {at % per_chapter + 1}")
+            self.assertEqual([row.split() for row in rows], [[next(names) for _ in range(per_line)] for _ in range(lines)])
+            for row in rows:
+                self.assertEqual(row, row.rstrip())
+        self.assertIsNone(next(names, None))
+        self.assertTrue(out.endswith("\n") and not out.endswith("\n\n"))
+
+    def test_the_names_line_up_in_columns(self):
+        saved, out = self.shown(1)
+        width = max(map(len, saved.case.board.names)) + 2
+        rows = [row for row in out.split("\n") if row.split() and all(word in saved.case.board.names for word in row.split())]
+        self.assertEqual(len(rows), 48)
+        for row in rows:
+            self.assertEqual([at for at, char in enumerate(row) if char != " " and (at == 0 or row[at - 1] == " ")],
+                             [width * column for column in range(4)], row)
+
+    def test_the_sheet_does_not_give_the_killer_away(self):
+        for seed in range(5):
+            with self.subTest(seed=seed):
+                saved, out = self.shown(seed)
+                case = saved.case
+                self.assertEqual(re.findall(rf"\b{case.killer}\b", out), [case.killer])
+                riddles = dict(case.riddles)
+                rest = out.replace(wording.RULES_TEXT, "")
+                for rule in case.rules:
+                    rest = rest.replace(wording.sentence(rule, riddles[rule.value].text if rule.match == "is" else None), "")
+                rest = rest.replace(wording.arrest(riddles[case.decoy].text), "").replace(riddles[case.victim].text[1:], "")
+                self.assertNotIn("killer", rest.lower())
+
+    def test_an_edited_case_is_not_shown(self):
+        data = json.loads(ran("case", "1")[1])
+        data["killer"] = data["decoy"]
+        text = json.dumps(data, indent=1)
+        path = self.write("shown-edited.json", text)
+        self.assertEqual(run(["show", path]), (1, "", f"wrong-person: {path}: {loads_words(text)}\n"))
+        self.refused(["show"], 2, "the following arguments are required: FILE")
+        self.refused(["show", str(self.where / "missing.json")], 1, "cannot read ")
+
+    def test_an_accent_the_output_cannot_hold_is_written_as_its_escape(self):
+        data = json.loads(ran("case", "1")[1])
+        victim = data["victim"]
+        data["riddles"] = [[name, dict(marks, text="the caf\u00e9 owner") if name == victim else marks] for name, marks in data["riddles"]]
+        path = self.write("accent.json", json.dumps(data, indent=1))
+        out = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()) as err:
+            code = cli.main(["show", path])
+        out.flush()
+        self.assertEqual((code, err.getvalue()), (0, ""))
+        self.assertTrue(out.buffer.getvalue().startswith(b"The caf\\xe9 owner was found dead. "))
+        self.assertTrue(run(["show", path])[1].startswith("The caf\u00e9 owner was found dead. "))
 
 
 if __name__ == "__main__":

@@ -2,9 +2,13 @@
 cli.py - the command, wrong-person: make a case and save it, check a saved case, show one to solve.
 
     wrong-person case SEED [-o FILE] [options]   a proved case, saved, on standard output or in a new FILE
+    wrong-person check FILE                       prove a saved case, and rebuild it when its files are at hand
+    wrong-person show FILE                        print a saved case to solve by hand, without its answer
 
 Each option of `case` is the make_case option of the same name, and one not given is make_case's own default. The
 saved text is read back with casefile.load, which proves it, and held to the case made, before a byte is written.
+check and show read a saved case with casefile.load, so they never take one that is not proved. check and case take
+--riddle-table and --name-pool for files other than the shipped ones.
 
 A refusal is one line on standard error that starts "wrong-person: ", never a Python traceback: the exit code is 1
 when the package refuses what it was given, and 2 when the command line cannot be read.
@@ -79,6 +83,8 @@ def _parser():
                         help="the letter the killer's name starts with")
     check = commands.add_parser("check", help="prove a saved case, and rebuild it when its files are at hand")
     check.add_argument("file", metavar="FILE", help="the saved case")
+    show = commands.add_parser("show", help="print a saved case to solve by hand")
+    show.add_argument("file", metavar="FILE", help="the saved case")
     for command in (case, check):
         command.add_argument("--riddle-table", dest="table", metavar="FILE",
                              help="the riddle table (the shipped one if not given)")
@@ -173,6 +179,31 @@ def _check(args):
     return f"{args.file}: proved, and rebuilt the same from seed {seed}"
 
 
+def _sheet(path):
+    """The saved case in the file at `path`, proved, as text to solve by hand: the premise, the rules, the clues with the
+    note last, and the board, a line of names to each line of text in columns, a heading for each page. The killer is
+    not told."""
+    case = _loaded(path).case
+    riddles = {name: riddle.text for name, riddle in case.riddles}
+    victim = riddles[case.victim]
+    told = [wording.sentence(rule, riddles[rule.value] if rule.match == "is" else None) for rule in case.rules]
+    parts = [f"{victim[0].upper()}{victim[1:]} was found dead. {wording.arrest(riddles[case.decoy])}", wording.RULES_TEXT,
+             "Clues\n" + "\n".join(f"{at}. {line}" for at, line in enumerate(told, 1))]
+    chapters, pages, lines, per_line = case.board.shape
+    width = max(map(len, case.board.names)) + 2
+    names = iter(case.board.names)
+    for at in range(chapters * pages):
+        rows = ["".join(next(names).ljust(width) for _ in range(per_line)).rstrip() for _ in range(lines)]
+        parts.append("\n".join([f"Chapter {at // pages + 1}, page {at % pages + 1}", *rows]))
+    return "\n\n".join(parts) + "\n"
+
+
+def _printed(text):
+    """`text` as standard output can hold it: a character its encoding has no form for is written as its escape."""
+    encoding = getattr(sys.stdout, "encoding", None)
+    return text if encoding is None else text.encode(encoding, "backslashreplace").decode(encoding)
+
+
 def _one_line(text):
     """`text` with each character that is not printed (a newline, say) written as its escape, so it is one line."""
     return "".join(char if char.isprintable() else repr(char)[1:-1] for char in text)
@@ -193,8 +224,10 @@ def main(argv=None):
         args = _parser().parse_args(argv)
         if args.command == "case":
             _case(args)
+        elif args.command == "check":
+            sys.stdout.write(_printed(_one_line(_check(args)) + "\n"))
         else:
-            sys.stdout.write(_one_line(_check(args)) + "\n")
+            sys.stdout.write(_printed(_sheet(args.file)))
     except SystemExit as done:                  # argparse's --help, printed in full
         return done.code
     except _CommandLine as error:
