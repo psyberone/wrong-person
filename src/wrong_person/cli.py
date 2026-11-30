@@ -13,19 +13,20 @@ check and show read a saved case with casefile.load, so they never take one that
 A refusal is one line on standard error that starts "wrong-person: ", never a Python traceback: the exit code is 1
 when the package refuses what it was given or standard output cannot be written, and 2 when the command line cannot
 be read. The command reads each file it is given once and at most 1 MiB of it, and builds or reads a board of at most
-400 names; -o writes a file of its own first and links it into place, so a file is there whole or not at all.
+400 names, made from the bytes it read, in memory; -o writes a file of its own first and links it into place (on a file
+system with no hard links, it makes the file new), so a file is there whole or not at all.
 """
 import argparse
 import contextlib
+import errno
 import importlib.resources
 import inspect
-import json
 import math
 import os
 import re
 import secrets
 import sys
-import tempfile
+from pathlib import Path
 
 from . import builder, casefile, clues, wording
 
@@ -36,8 +37,9 @@ _DEFAULTS = {name: part.default for name, part in inspect.signature(clues.make_c
 _NUMBER = re.compile(r"-?[0-9]+")
 _MOST_DIGITS = 4300             # the longest whole number every supported Python turns into text and back by default
 _MOST_BYTES = 1 << 20           # the most the command reads of a file: 1 MiB; the shipped files are under 6 KB
-_MOST_NAMES = 400               # the largest board the command builds or reads: about twice a chapter's 192 names
+_MOST_NAMES = casefile.MOST_NAMES       # the largest board the command builds or reads: about twice a chapter's 192
 _QUOTED = 60                    # the most of a value given that a message quotes, before "..."
+_ASCII = "ascii"                # named once, here: written "ASCII" in a call it would be the same codec
 _PATH = 200                     # the most of a path that a message names, before "..."
 _PASSED = 200                   # the most of a message from the package, or from argparse, passed on, before "..."
 
@@ -78,7 +80,7 @@ def _whole(most):
     def whole(text):
         if not _NUMBER.fullmatch(text):
             raise argparse.ArgumentTypeError(f"must be a whole number, written in the digits 0 to 9, got {_cut(repr(text), _QUOTED)}")
-        digits = text.lstrip("-")
+        digits = text[text.startswith("-"):]
         if len(digits) > most:
             raise argparse.ArgumentTypeError(f"must be at most {most} digits long, got {len(digits)}")
         if len(digits) > 1 and digits.startswith("0"):
@@ -139,7 +141,7 @@ def _read(path):
 def _files(args):
     """The riddle table and the name pool, as (path, bytes): the files the command line names, each read once and
     nested at most as deep as a saved case may be, or the shipped ones, with None as the path."""
-    shipped = importlib.resources.files("wrong_person")
+    shipped = importlib.resources.files("wrong_person")    # pragma: no mutate (None names this module's own package)
     files = []
     for path, name in ((args.table, "riddles.json"), (args.pool, "names.json")):
         if path is None:
@@ -157,36 +159,28 @@ def _digests(files):
 
 
 def _made(files, seed, made_with):
-    """The case make_case makes from the riddle table and the name pool read, or the shipped ones. A file named is
-    loaded from the very bytes that were read and digested: they are written to a folder of the command's own, under
-    the file's own name, so the loader's words name it as they would."""
+    """The case make_case makes from the riddle table and the name pool read, shipped or named: from the very bytes
+    that were read and digested, in memory, so nothing is written on the way."""
     (table, table_data), (pool, pool_data) = files
     try:
-        with tempfile.TemporaryDirectory() as folder:
-            riddles = wording.load_riddles(_copied(folder, "table", table, table_data))
-            names = None if pool is None else list(builder.load_names(_copied(folder, "pool", pool, pool_data)))
-        return clues.make_case(riddles, seed, **dict(made_with), names=names)       # names None: the shipped pool
+        riddles = wording._riddles_from_bytes(table_data, "riddles.json" if table is None else Path(table).name)
+        names = list(builder._names_from_bytes(pool_data, "names.json" if pool is None else Path(pool).name))
+        return clues.make_case(riddles, seed, **dict(made_with), names=names)
     except ValueError as error:                 # in the package's words, which quote what was given whole: cut short
         raise ValueError(_cut(str(error), _PASSED)) from error
 
 
-def _copied(folder, kind, path, data):
-    """`data` written to a file of `folder` named as `path` is, in a folder of its own for `kind` -> its path; or None
-    for a shipped file."""
-    if path is None:
-        return None
-    os.mkdir(os.path.join(folder, kind))
-    copy = os.path.join(folder, kind, os.path.basename(path))
-    with open(copy, "xb") as file:
-        file.write(data)
-    return copy
+# What os.link gives on a file system with no hard links: EPERM on Linux's vfat and exfat, ENOTSUP on the Mac's
+# ExFAT and MS-DOS (FAT32), as measured; EOPNOTSUPP is the same answer where it has a number of its own
+_NO_LINKS = frozenset({errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP})
 
 
 def _write_new(path, data):
     """Write `data` to a new file at `path`, whole or not at all. It is written to a file of its own in the same folder
     first, then linked to `path`, which never replaces a file that is there: a path that is there already, or is taken
-    before the link, is refused and left as it was. The file of its own is taken away however the write ends, Ctrl-C
-    among it."""
+    before the link, is refused and left as it was. On a file system with no hard links, `path` is made new instead
+    (never over a file that is there) and written whole, or taken away again. The file of its own is taken away however
+    the write ends, Ctrl-C among it."""
     if not path:
         raise ValueError("-o must name a file, and it names none")
     if os.path.lexists(path):
@@ -199,7 +193,12 @@ def _write_new(path, data):
     try:
         with open(handle, "wb") as file:
             file.write(data)
-        os.link(own, path)
+        try:
+            os.link(own, path)
+        except OSError as error:
+            if error.errno not in _NO_LINKS:
+                raise
+            _write_whole(path, data)
     except FileExistsError as error:
         raise ValueError(f"{_named(path)} is there already, and -o writes only a new file") from error
     except OSError as error:
@@ -209,8 +208,20 @@ def _write_new(path, data):
             os.remove(own)
 
 
+def _write_whole(path, data):
+    """Make `path` new, as open's "x" does, and write `data` to it; a write that does not end is taken away again."""
+    handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    try:
+        with open(handle, "wb") as file:
+            file.write(data)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(path)
+        raise
+
+
 def _case(args):
-    if all(part > 0 for part in args.shape) and math.prod(args.shape) > _MOST_NAMES:     # else make_case's to refuse
+    if min(args.shape) >= 1 and math.prod(args.shape) > _MOST_NAMES:     # else make_case's to refuse
         raise ValueError(f"--shape asks for a board of {math.prod(args.shape)} names, and the command builds at most "
                          f"{_MOST_NAMES}")
     files = _files(args)
@@ -222,29 +233,14 @@ def _case(args):
         raise ValueError("the saved text did not read back as the case that was made, so it was not written")
     if args.out is None:
         return text
-    _write_new(args.out, text.encode("ascii"))
+    _write_new(args.out, bytes(text, _ASCII))
     return None
 
 
-def _board_size(data):
-    """How many names the board of a saved case's bytes holds, or 0 when they are not a JSON object with a list of
-    names, which load refuses in its own words."""
-    try:
-        names = json.loads(data).get("names")
-    except (ValueError, AttributeError):
-        return 0
-    return len(names) if isinstance(names, list) else 0
-
-
 def _loaded(path):
-    """The saved case in the file at `path`, read back and proved, or a ValueError that names the file. A board of more
-    than _MOST_NAMES names is refused before it is proved, as the proof's time grows with the board."""
+    """The saved case in the file at `path`, read back and proved, or a ValueError that names the file."""
     data = _read(path)
     try:
-        casefile._nesting(data, "a saved case")
-        size = _board_size(data)
-        if size > _MOST_NAMES:
-            raise ValueError(f"the command reads a board of at most {_MOST_NAMES} names, and this one holds {size}")
         return casefile.load(data)
     except ValueError as error:
         raise ValueError(f"{_named(path)}: {error}") from error

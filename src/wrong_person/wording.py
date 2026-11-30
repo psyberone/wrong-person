@@ -213,10 +213,28 @@ def load_riddles(path=None):
     every Python.
 
     A path that is neither text nor a path (os.PathLike) is refused with a ValueError.
+    The file is read once, and its bytes made into the table by _riddles_from_bytes.
     """
     if path is not None and not isinstance(path, (str, os.PathLike)):
         raise ValueError(f"a riddle table's path must be text or a path, got {_kind(path)}")
     path = Path(__file__).with_name("riddles.json") if path is None else Path(path)
+    return _riddles_from_bytes(path.read_bytes(), path.name)
+
+
+_UTF8 = "utf-8"     # named once, here: written as "UTF-8" in a call it would be the same codec
+
+
+def _text_of(data):
+    """UTF-8 bytes as text, with "\r\n" and a lone "\r" made "\n", as a file opened as text reads them."""
+    return str(data, _UTF8).replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _riddles_from_bytes(data, name="riddles.json"):
+    """A riddle table from the bytes of its file, already read, told as the file `name` -> {name: [Riddle, ...]}: what
+    load_riddles gives, or its refusal, word for word. What is not bytes is refused with a ValueError."""
+    if not isinstance(data, (bytes, bytearray)):
+        raise ValueError(f"a riddle table must be bytes, got {_kind(data)}")
+    where = name                # the file's name: `name` is each name in the table below
     outermost, repeats = [], {}
 
     def remember(pairs):
@@ -228,11 +246,11 @@ def load_riddles(path=None):
         return made
 
     try:
-        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=remember)
+        data = json.loads(_text_of(data), object_pairs_hook=remember)
     except (ValueError, RecursionError) as error:     # not UTF-8, not JSON, or nested too deeply
-        raise ValueError(f"{path.name}: {error}") from error
+        raise ValueError(f"{where}: {error}") from error
     if not isinstance(data, dict):
-        raise ValueError(f"{path.name}: a riddle table is a JSON object of names, each with a list of riddles")
+        raise ValueError(f"{where}: a riddle table is a JSON object of names, each with a list of riddles")
     names = [name for name, _ in outermost if not name.startswith("_")]
     twice = [name for name in dict.fromkeys(names) if names.count(name) > 1]
     table = {name: lines for name, lines in data.items() if not name.startswith("_")}
@@ -245,9 +263,9 @@ def load_riddles(path=None):
                     quoted = repr(line if isinstance(line, str) and line.strip() else entry)
                     problems += [f"{name}: {quoted} has {field!r} more than once" for field in repeats[id(entry)][1]]
     except RecursionError as error:
-        raise ValueError(f"{path.name}: the file is nested too deeply to check") from error
+        raise ValueError(f"{where}: the file is nested too deeply to check") from error
     if problems:
-        raise ValueError(f"{path.name}: " + "; ".join(problems))
+        raise ValueError(f"{where}: " + "; ".join(problems))
     names = {_plain(name).lower(): name for name in table}
     return {name: [_record(entry, names) for entry in lines] for name, lines in table.items()}
 

@@ -29,7 +29,13 @@ MARKS = tuple(field.name for field in dataclasses.fields(wording.Riddle))      #
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _DEEPEST = 32           # a saved case is four deep; JSON nested deeper than this is refused before it is parsed
 _QUOTED = 60            # the most of a value read that a message quotes, before "..."
+_UTF8 = "utf-8"          # named once, here: written as "UTF-8" in a call it would be the same codec
 _PASSED = 200           # the most of a message from the engine or the proof that is passed on, before "..."
+# The most each list in a saved case may hold, checked before any work grows with it: the proof's time grows with the
+# board and with the rules, so a short file could otherwise keep load busy for many minutes
+MOST_NAMES = 400        # names on the board, and in any other list of names or of codes
+MOST_RULES = 10         # make_case's most clues, 9, and the note
+MOST_RIDDLES = MOST_RULES + 1           # the victim, the arrested person, and one for each other clue
 _QUOTE, _BACKSLASH, _OPENING, _CLOSING = ord('"'), ord("\\"), (ord("["), ord("{")), (ord("]"), ord("}"))
 
 
@@ -67,11 +73,11 @@ def _nesting(data, what):
     for byte in data:
         if inside:
             if escaped:
-                escaped = False
+                escaped = False             # pragma: no mutate (None is as false)
             elif byte == _BACKSLASH:
                 escaped = True
             elif byte == _QUOTE:
-                inside = False
+                inside = False              # pragma: no mutate (None is as false)
         elif byte == _QUOTE:
             inside = True
         elif byte in _OPENING:
@@ -112,7 +118,8 @@ def _text(saved):
                                              for name, riddle in case.riddles],
             "seed": case.seed, "made_with": dict(saved.made_with), "tables": dict(saved.tables)}
     try:
-        return json.dumps(data, indent=1, ensure_ascii=True, allow_nan=False) + "\n"
+        # True and False here have no other spelling that differs (None is as false): not mutated
+        return json.dumps(data, indent=1, ensure_ascii=True, allow_nan=False) + "\n"  # pragma: no mutate
     except (TypeError, ValueError) as error:        # a value JSON has no form for, or a number too long to write
         raise ValueError(f"the saved case cannot be written as JSON: {error}") from error
 
@@ -166,18 +173,31 @@ def _or_null(check):
     return lambda value: None if value is None else check(value)
 
 
-def _list_of(item, count=None):
-    """A check that a value is a list of things that pass `item` (and `count` of them, if given) -> what came, or None."""
+def _at_most(most, length):
+    """What a list of `length` things is told when a saved case holds at most `most` of them, or None."""
+    return f"got a list of {length}, and a saved case holds at most {most}" if length > most else None
+
+
+def _list_of(item, count=None, most=MOST_NAMES):
+    """A check that a value is a list of things that pass `item` (and `count` of them, if given; at most `most` of them)
+    -> what came, or None. The length is checked before what the list holds."""
     def check(value):
         if not isinstance(value, list):
             return _got(value)
         if count is not None and len(value) != count:
             return f"got a list of {len(value)}"
+        if _at_most(most, len(value)) is not None:
+            return _at_most(most, len(value))
         for thing in value:
             if item(thing) is not None:
                 return f"got a list holding {_json_kind(thing)}"
         return None
     return check
+
+
+def _list_up_to(most):
+    """A check that a value is a list of at most `most` things, whatever they are -> what came, or None."""
+    return lambda value: _got(value) if not isinstance(value, list) else _at_most(most, len(value))
 
 
 def _digest_text(value):
@@ -186,7 +206,7 @@ def _digest_text(value):
     return None if _DIGEST.fullmatch(value) else "got text that is not one"
 
 
-_WHOLE, _TEXT, _LIST, _OBJECT, _BOOL = _of(int), _of(str), _of(list), _of(dict), _of(bool)
+_WHOLE, _TEXT, _OBJECT, _BOOL = _of(int), _of(str), _of(dict), _of(bool)
 _NAMES = _list_of(_TEXT)
 # What each option of made_with holds: a check, and the words for what is wanted
 _OPTION_KINDS = {"clues": (_WHOLE, "a whole number"), "riddles": (_list_of(_WHOLE, 2), "a list of two whole numbers"),
@@ -198,8 +218,8 @@ _MARK_KINDS = {"text": (_TEXT, "text"), "places": (_or_null(_NAMES), "a list of 
                "level": (_TEXT, "text"), "keep_off": (_NAMES, "a list of names"), "who": (_or_null(_TEXT), "text or null")}
 # What each part of a saved case holds, but format, made_with and tables, which are read on their own
 _PART_KINDS = (("shape", _list_of(_WHOLE, 4), "a list of four whole numbers"), ("names", _NAMES, "a list of names"),
-               ("rules", _LIST, "a list of rules"), ("killer", _TEXT, "a name"), ("victim", _TEXT, "a name"),
-               ("decoy", _TEXT, "a name"), ("riddles", _LIST, "a list of [name, riddle] pairs"), ("seed", _WHOLE, "a whole number"),
+               ("rules", _list_up_to(MOST_RULES), "a list of rules"), ("killer", _TEXT, "a name"), ("victim", _TEXT, "a name"),
+               ("decoy", _TEXT, "a name"), ("riddles", _list_up_to(MOST_RIDDLES), "a list of [name, riddle] pairs"), ("seed", _WHOLE, "a whole number"),
                ("made_with", _OBJECT, "an object"), ("tables", _OBJECT, "an object"))
 
 
@@ -225,11 +245,11 @@ def _read(text):
     if isinstance(text, (bytes, bytearray)):
         data = bytes(text)
         try:
-            text = data.decode("utf-8")
+            text = str(data, _UTF8)
         except UnicodeDecodeError as error:
             raise ValueError(f"a saved case must be UTF-8 text: {error}") from error
     elif isinstance(text, str):
-        data = text.encode("utf-8", "surrogatepass")
+        data = text.encode(_UTF8, "surrogatepass")
     else:
         raise ValueError(f"a saved case must be text or bytes, got {_kind(text)}")
     _nesting(data, "a saved case")
@@ -296,7 +316,9 @@ def load(text):
     UTF-8; text nested more than 32 deep in brackets and braces outside its strings, counted before it is parsed, so
     the same on every machine; text that is not JSON (an empty file among it); a key written twice in any object at any
     depth; what is not an object; a key missing or not known, in the case, in made_with, in tables or in a riddle; a
-    format other than FORMAT; any part of the wrong kind, naming the kind that came; a board or a rule that
+    format other than FORMAT; any part of the wrong kind, naming the kind that came; a list longer than a saved case
+    holds (MOST_NAMES names on the board, or in any other list of names or codes; MOST_RULES rules; MOST_RIDDLES
+    riddles), told before the proof, whose time grows with them; a board or a rule that
     engine.case_from_json refuses, in its words; a case clues.prove refuses, in its words; a name of the killer, the
     victim, the arrested person, a riddle or an "is" rule that the proof matched in capitals but the board spells
     otherwise; and made_with that disagrees with the case: its count of clues, its shape, or a count of riddle clues

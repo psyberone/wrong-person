@@ -3,7 +3,6 @@
 Run from the repository root:  PYTHONPATH=src python3 -m unittest discover -s tests -v
 """
 import dataclasses
-import functools
 import hashlib
 import json
 import os
@@ -13,16 +12,17 @@ import unittest
 from unittest import mock
 
 from wrong_person import builder, clues, engine, wording
+import per_mutant
 
 
-@functools.lru_cache(maxsize=None)
+@per_mutant.cache
 def shipped_table():
     """The shipped riddle table, read when a test first asks and not when this file is imported, so a broken table fails
     the tests that read it and leaves the rest of this file to run."""
     return wording.load_riddles()
 
 
-@functools.lru_cache(maxsize=None)
+@per_mutant.cache
 def chapter():
     """Seed 1's chapter, built when a test first asks."""
     return builder.build_board(shipped_table(), 1)
@@ -475,7 +475,7 @@ def sweep(seeds):
     return range(seeds // 10 if "MUTANT_UNDER_TEST" in os.environ else seeds)
 
 
-@functools.lru_cache(maxsize=None)
+@per_mutant.cache
 def seed_1():
     """Seed 1's case at the defaults, made once, in the first test that asks: a fault that stops make_case fails that test."""
     return clues.make_case(shipped_table(), 1)
@@ -520,6 +520,22 @@ class MakeCase(unittest.TestCase):
             for under in ("stats", "", "fail", "wrong_person.clues.x_make_case__mutmut_1"):
                 os.environ["MUTANT_UNDER_TEST"] = under
                 self.assertEqual((sweep(200), sweep(20)), (range(20), range(2)), under)
+
+    def test_no_cached_result_is_carried_from_one_mutant_to_another(self):
+        # mutmut forks each mutant's run from the run that filled the caches: a result kept under one mutant, or under
+        # none, is made again under another
+        made = []
+        counted = per_mutant.cache(lambda seed: made.append(seed) or len(made))
+        with mock.patch.dict(os.environ):
+            os.environ.pop("MUTANT_UNDER_TEST", None)
+            self.assertEqual((counted(1), counted(1)), (1, 1))
+            for under in ("stats", "wrong_person.clues.x_make_case__mutmut_1", "wrong_person.clues.x_make_case__mutmut_2"):
+                os.environ["MUTANT_UNDER_TEST"] = under
+                self.assertEqual((counted(1), counted(1)), (len(made), len(made)), under)
+        self.assertEqual(made, [1, 1, 1, 1])
+        for cached in (shipped_table, chapter, seed_1):     # this file's caches are all kept so
+            self.assertTrue(hasattr(cached, "__wrapped__") and cached.__module__ == __name__ and
+                            cached.__code__ is per_mutant.cache(lambda: 0).__code__, cached.__name__)
 
     def test_every_seed_builds_a_proved_case(self):
         for options in ({"shape": (1, 2, 6, 4)}, {"shape": (2, 2, 6, 4)}, {"clues": 4}, {"clues": 7}):

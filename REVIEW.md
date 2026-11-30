@@ -115,10 +115,12 @@ Comes in, from the program that calls it:
   it, checks a saved case, or shows one to solve, reading the files the command
   line names. It reads each file once and at most 1 MiB of it, refuses one
   nested more than 32 deep, and builds or reads a board of at most 400 names.
-  Those limits are the command's: the library takes a board of any size, and
-  the time to make or prove a case grows about with the square of the board, so
-  a program that hands `clues.make_case`, `clues.prove` or `casefile.load` a
-  large board waits on it;
+  It makes the case from the bytes it read, in memory. A saved case holds at
+  most 400 names on its board and in any other list of names or codes, 10 rules
+  and 11 riddles: `casefile.save` and `casefile.load` refuse more before the
+  proof. The rest of the library takes a board of any size, and the time to
+  make or prove a case grows about with the square of the board, so a program
+  that hands `clues.make_case` or `clues.prove` a large board waits on it;
 - a name to hold to the name rule, and text to take the accents off:
   `wording.name_problem` and `wording.fold`; and two names to compare:
   `builder.near_twins`;
@@ -189,7 +191,9 @@ Goes out, to the program that calls it:
   saved case only once `casefile.load` has read its text back, proved it, and
   found it the case that was made. Told to write a file, it writes one of its
   own in the same folder first and links it into place, never over a file that
-  is there, so the file is there whole or not at all. Standard output that cannot
+  is there; on a file system with no hard links it makes the file new, never
+  over one that is there, and takes it away again if the write does not end.
+  So the file is there whole or not at all. Standard output that cannot
   be written, closed, a broken pipe or a full device, is told on standard error
   with exit code 1; standard error that cannot be written is let be;
 - the rules a clue may be, from `clues.candidates`, on the letter sets in

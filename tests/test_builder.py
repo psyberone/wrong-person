@@ -2,7 +2,6 @@
 
 Run from the repository root:  PYTHONPATH=src python3 -m unittest discover -s tests -v
 """
-import functools
 import hashlib
 import json
 import tempfile
@@ -10,9 +9,10 @@ import unittest
 from pathlib import Path
 
 from wrong_person import builder, engine, wording
+import per_mutant
 
 
-@functools.lru_cache(maxsize=None)
+@per_mutant.cache
 def shipped_table():
     """The shipped riddle table, read when a test first asks and not when this file is imported, so a broken table fails
     the tests that read it and leaves the rest of this file to run."""
@@ -112,6 +112,43 @@ class Names(unittest.TestCase):
         for (a, b), twins in table:
             self.assertIs(builder.near_twins(a, b), twins, (a, b))
             self.assertIs(builder.near_twins(b, a), twins, (b, a))
+
+
+class FromBytes(unittest.TestCase):
+    """The loaders that take bytes already read: what the file loaders give, told as the file named."""
+
+    SHIPPED = Path(builder.__file__).parent
+
+    def refusal(self, read, *args):
+        with self.assertRaises(ValueError) as refused:
+            read(*args)
+        return str(refused.exception)
+
+    def test_the_shipped_bytes_give_the_shipped_table_and_pool(self):
+        self.assertEqual(wording._riddles_from_bytes((self.SHIPPED / "riddles.json").read_bytes()), shipped_table())
+        self.assertEqual(builder._names_from_bytes((self.SHIPPED / "names.json").read_bytes()), builder.load_names())
+
+    def test_a_refusal_is_told_as_the_file_named(self):
+        for read, default in ((wording._riddles_from_bytes, "riddles.json"), (builder._names_from_bytes, "names.json")):
+            with self.subTest(read.__name__):
+                self.assertTrue(self.refusal(read, b"{", "mine.json").startswith("mine.json: Expecting"))
+                self.assertTrue(self.refusal(read, b"[]").startswith(default + ": "))
+                self.assertTrue(self.refusal(read, b"\xff", "mine.json").startswith("mine.json: 'utf-8' codec can't decode byte 0xff"))
+                self.assertTrue(self.refusal(read, b"[" * 100000 + b"]" * 100000, "deep.json").startswith("deep.json: "))
+
+    def test_line_ends_are_read_as_a_file_s_are(self):
+        # "\r\n" and a lone "\r" are line ends, as when a file is opened as text: the line a refusal names is the same
+        for ends in (b"\r\n", b"\r", b"\n"):
+            with self.subTest(ends=ends):
+                said = self.refusal(wording._riddles_from_bytes, b"{" + ends + b'"Amos": [' + ends, "t.json")
+                self.assertTrue(said.startswith("t.json: Expecting value: line 3 column 1"), said)
+                said = self.refusal(builder._names_from_bytes, b"{" + ends + b'"names": [' + ends, "p.json")
+                self.assertTrue(said.startswith("p.json: Expecting value: line 3 column 1"), said)
+
+    def test_what_is_not_bytes_is_refused(self):
+        self.assertEqual(self.refusal(wording._riddles_from_bytes, "{}"), "a riddle table must be bytes, got str")
+        self.assertEqual(self.refusal(builder._names_from_bytes, None), "a name pool must be bytes, got NoneType")
+        self.assertEqual(builder._names_from_bytes(bytearray(b'{"names": ["Ann"]}')), ("Ann",))
 
 
 class Boards(unittest.TestCase):

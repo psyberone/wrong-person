@@ -3,22 +3,22 @@
 Run from the repository root:  PYTHONPATH=src python3 -m unittest discover -s tests -v
 """
 import dataclasses
-import functools
 import hashlib
 import json
 import time
 import unittest
 
 from wrong_person import casefile, clues, engine, wording
+import per_mutant
 
 
-@functools.lru_cache(maxsize=None)
+@per_mutant.cache
 def shipped_table():
     """The shipped riddle table, read when a test first asks and not when this file is imported."""
     return wording.load_riddles()
 
 
-@functools.lru_cache(maxsize=None)
+@per_mutant.cache
 def saved_text(saved):
     """The saved text of a record, made the first time a test asks for it."""
     return casefile.save(saved)
@@ -74,6 +74,14 @@ class SavedText(unittest.TestCase):
     @property
     def texts(self):
         return [saved_text(saved) for saved in self.made]
+
+    def test_a_count_of_riddle_clues_other_than_one_is_told_in_the_plural(self):
+        case = clues.make_case(shipped_table(), 0, riddles=(2, 2))      # two riddle clues, inside DEFAULTS' 1 to 2
+        data = json.loads(casefile.save(casefile.Saved(case, DEFAULTS, TABLES)))
+        data["made_with"]["riddles"] = [7, 8]
+        with self.assertRaises(ValueError) as refused:
+            casefile.load(json.dumps(data, indent=1))
+        self.assertEqual(str(refused.exception), "the case holds 2 riddle clues, outside made_with's 7 to 8")
 
     def test_load_gives_back_what_save_wrote(self):
         for saved, text in zip(self.made + [HAND], self.texts + [casefile.save(HAND)]):
@@ -173,6 +181,11 @@ REFUSED = [
     ("nested 33 deep", raw("[" * 33 + "]" * 33), "a saved case may be nested at most 32 deep, and this is nested deeper"),
     ("nested 33 deep in objects", raw('{"a": ' * 33 + "1" + "}" * 33), "a saved case may be nested at most 32 deep"),
     ("nested 33 deep as bytes", raw(b"[" * 33 + b"]" * 33), "a saved case may be nested at most 32 deep"),
+    ("nested 40 deep after a bracket closed", raw("[" * 20 + "]" + "[" * 20), "a saved case may be nested at most 32 deep"),
+    ("nested 33 deep after 40 closed", raw("[]" * 40 + "[" * 33), "a saved case may be nested at most 32 deep"),
+    ("an empty string, then nested 40 deep", raw('[""' + "[" * 40), "a saved case may be nested at most 32 deep"),
+    ("a lone surrogate", raw('"\ud800"'), "a saved case must be a JSON object, got text"),
+    ("two keys twice", raw('{"a": 1, "a": 2, "b": 1, "b": 2}'), "a saved case holds each key once in each object, got 'a' twice"),
     ("nested 32 deep", raw("[" * 32 + "]" * 32), "a saved case must be a JSON object, got a list"),
     ("forty lists side by side, two deep", raw("[" + "[], " * 40 + "{}]"), "a saved case must be a JSON object, got a list"),
     ("an escape in a string, then nested 33 deep", raw('["\\n", ' + "[" * 32 + "]" * 32 + "]"), "a saved case may be nested at most 32 deep"),
@@ -249,6 +262,17 @@ REFUSED = [
      "the case holds 1 riddle clue, outside made_with's 0 to 0"),
 ]
 REFUSED += [(f"no {key}", change(drop(key)), f"a saved case must hold {key!r}, and it does not") for key in casefile.KEYS]
+# Each list a saved case holds has a most, told before the proof, whose time grows with the board and the rules
+OVER = [("names", set_to("names", ["Michael"] * 401), "names must be a list of names, got a list of 401", 400),
+        ("rules", set_to("rules", [NOTE.to_list()] * 11), "rules must be a list of rules, got a list of 11", 10),
+        ("riddles", set_to("riddles", [["Amber", {}]] * 12), "riddles must be a list of [name, riddle] pairs, got a list of 12", 11),
+        ("include", set_to("made_with", "include", ["Ruth"] * 401), "made_with: include must be a list of names, got a list of 401", 400),
+        ("exclude", set_to("made_with", "exclude", ["Ruth"] * 401), "made_with: exclude must be a list of names, got a list of 401", 400),
+        ("keep_off", set_to("riddles", 2, 1, "keep_off", ["Ivy"] * 401),
+         "the riddle for 'Holly': keep_off must be a list of names, got a list of 401", 400),
+        ("places", set_to("riddles", 2, 1, "places", ["US"] * 401),
+         "the riddle for 'Holly': places must be a list of codes or null, got a list of 401", 400)]
+REFUSED += [(f"{key} over its most", change(edit), f"{says}, and a saved case holds at most {most}") for key, edit, says, most in OVER]
 
 
 class Refusals(unittest.TestCase):
@@ -263,6 +287,19 @@ class Refusals(unittest.TestCase):
         # the edits above leave the rest as it was: the hand case's text, edited to what it was, reads back
         self.assertEqual(casefile.load(edited(set_to("seed", 0))), HAND)
         self.assertEqual(casefile.load(edited(set_to("made_with", "riddles", [1, 3]))).made_with[1], ("riddles", (1, 3)))
+
+    def test_a_list_at_its_most_is_read_on(self):
+        # One fewer than each row over its most: the list is read on, and what comes next says what is wrong, or nothing
+        at_most = [set_to("names", ["Michael"] * 400), set_to("rules", [NOTE.to_list()] * 10), set_to("riddles", [["Amber", {}]] * 11),
+                   set_to("made_with", "include", ["Ruth"] * 400), set_to("made_with", "exclude", ["Ruth"] * 400),
+                   set_to("riddles", 2, 1, "keep_off", ["Ivy"] * 400), set_to("riddles", 2, 1, "places", ["US"] * 400)]
+        for edit in at_most:
+            with self.subTest(edit=edit):
+                try:
+                    casefile.load(edited(edit))
+                except ValueError as error:
+                    self.assertNotIn("a saved case holds at most", str(error))
+        self.assertEqual((casefile.MOST_NAMES, casefile.MOST_RULES, casefile.MOST_RIDDLES), (400, 10, 11))
 
     def test_brackets_in_a_string_are_not_counted_as_nesting(self):
         text = "the light [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[ {{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{ \\\"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[["
@@ -396,6 +433,12 @@ class Refusals(unittest.TestCase):
         with self.assertRaises(ValueError) as refused:
             casefile.save(dataclasses.replace(HAND, case="a case"))
         self.assertEqual(str(refused.exception), "case must be a clues.Case, got str")
+
+
+class Cut(unittest.TestCase):
+    def test_text_as_long_as_the_most_is_kept_whole(self):
+        self.assertEqual(casefile._cut("abc", 3), "abc")
+        self.assertEqual(casefile._cut("abcd", 3), "abc...")
 
 
 class Digest(unittest.TestCase):

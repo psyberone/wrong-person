@@ -5,7 +5,6 @@ Run from the repository root:  PYTHONPATH=src python3 -m unittest discover -s te
 import contextlib
 import dataclasses
 import errno
-import functools
 import io
 import json
 import os
@@ -20,7 +19,8 @@ from pathlib import Path
 from unittest import mock
 
 import wrong_person
-from wrong_person import casefile, cli, clues, wording
+from wrong_person import builder, casefile, cli, clues, wording
+import per_mutant
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = Path(wrong_person.__file__).resolve().parent
@@ -127,7 +127,7 @@ def run(argv):
     return code, out.getvalue(), err.getvalue()
 
 
-@functools.lru_cache(maxsize=None)
+@per_mutant.cache
 def ran(*argv):
     """run, once for each command line: the first test to ask pays for it."""
     return run(list(argv))
@@ -281,7 +281,8 @@ class Case(Made):
         self.refused(["case", "1", "-o", str(there)], 1, f"{there} is there already")
         self.assertEqual(there.read_bytes(), b"kept")
         self.refused(["case", "1", "-o", str(self.where)], 1, f"{self.where} is there already")
-        self.refused(["case", "1", "-o", str(self.where / "none" / "c.json")], 1, f"cannot write {self.where / 'none'}")
+        self.refused(["case", "1", "-o", str(self.where / "none" / "c.json")], 1,
+                     f"cannot write {self.where / 'none' / 'c.json'}: No such file or directory\n")
 
     def test_a_write_that_fails_leaves_no_file(self):
         out = self.where / "full.json"
@@ -348,10 +349,45 @@ class Case(Made):
             self.refused(["case", "0", "--riddle-table", str(self.table), "--shape", "1", "1", "1", "7"], 1,
                          "seed 0: no case was found on 2 boards with 1 walks on each")
 
-    def test_a_file_that_goes_away_between_two_reads_is_one_line(self):
-        gone = OSError(errno.ENOENT, "No such file or directory", "small.json")
-        with mock.patch.object(wording, "load_riddles", side_effect=gone):
-            self.refused(["case", "0", "--riddle-table", str(self.table)], 1, "[Errno 2] No such file or directory: 'small.json'")
+    def test_a_shipped_file_that_cannot_be_read_is_one_line(self):
+        # The shipped files are read from the package; one that is gone, as from a broken install, is told in one line
+        gone = OSError(errno.ENOENT, "No such file or directory")
+        files = mock.MagicMock()
+        files.joinpath.return_value.read_bytes.side_effect = gone
+        with mock.patch.object(cli.importlib.resources, "files", return_value=files):
+            self.refused(["case", "1"], 1, "[Errno 2] No such file or directory")
+
+    def test_a_shipped_file_that_is_wrong_is_told_by_its_name(self):
+        # A broken install: each shipped file refused is named as the loaders name it
+        for broken, says in (("riddles.json", "riddles.json: a riddle table is a JSON object"), ("names.json", "names.json: ")):
+            real = cli.importlib.resources.files("wrong_person")
+            files = mock.MagicMock()
+            files.joinpath.side_effect = lambda name: mock.Mock(read_bytes=lambda: b"[]" if name == broken else real.joinpath(name).read_bytes())
+            with self.subTest(broken), mock.patch.object(cli.importlib.resources, "files", return_value=files):
+                self.refused(["case", "1"], 1, says)
+
+    def test_text_as_long_as_the_most_is_kept_whole(self):
+        self.assertEqual(cli._cut("abc", 3), "abc")
+        self.assertEqual(cli._cut("abcd", 3), "abc...")
+
+    def test_a_stream_with_no_encoding_is_written_as_it_is(self):
+        class Plain:
+            """A stream with only write and flush: no encoding to be had."""
+        self.assertEqual(cli._printed("caf\u00e9", Plain()), "caf\u00e9")
+        ascii_only = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+        with mock.patch.object(sys, "stderr", ascii_only):
+            cli._tell("caf\u00e9")
+        self.assertEqual(ascii_only.buffer.getvalue(), b"caf\\xe9")
+
+    def test_no_file_is_read_a_second_time_by_the_loaders(self):
+        # The table and the pool are made from the bytes read once, so a file that goes away after it is read is not
+        # missed: the loaders, which read a file of their own, are never called
+        refuse = AssertionError("read again")
+        with (mock.patch.object(wording, "load_riddles", side_effect=refuse),
+              mock.patch.object(builder, "load_names", side_effect=refuse)):
+            self.assertEqual(run(["case", "0", "--riddle-table", str(self.table), "--shape", *SMALL_SHAPE]),
+                             ran("case", "0", "--riddle-table", str(self.table), "--shape", *SMALL_SHAPE))
+            self.assertEqual(run(["case", "1"]), ran("case", "1"))
 
     def test_a_message_is_one_line_whatever_it_quotes(self):
         err = self.refused(["case", "1", "--riddle-table", str(self.where / "no\nsuch\x00")], 1, "cannot read ")
@@ -361,6 +397,47 @@ class Case(Made):
         code, out, err = run(["--help"])
         self.assertEqual((code, err), (0, ""))
         self.assertTrue(out.startswith("usage: wrong-person "), out)
+
+    def test_each_help_says_what_each_part_of_the_command_line_is(self):
+        # Each line of help, with its metavars, as words: argparse lays them out its own way on each Python
+        said = {(): ["usage: wrong-person [-h] command ...",
+                     "You've Got the Wrong Person! Computer generated mystery puzzles.",
+                     "case make a case from a seed and save it",
+                     "check prove a saved case, and rebuild it when its files are at hand",
+                     "show print a saved case to solve by hand"],
+                ("case",): ["SEED the seed, a whole number 0 or more",
+                            "-o FILE write the saved case to FILE, which must not be there yet",
+                            "--clues N clues before the note (3 to 9)",
+                            "--riddle-clues LOW HIGH how many clues may be about a person named by riddle",
+                            "--shape C P L N chapters, pages in a chapter, lines on a page, names on a line",
+                            "--place CODE where the riddles must count",
+                            "--level LEVEL easy, medium or hard",
+                            "--include NAME a name to put on the board",
+                            "--exclude NAME a name to keep off the board",
+                            "--killer NAME the killer's name",
+                            "--killer-initial X the letter the killer's name starts with",
+                            "--riddle-table FILE the riddle table (the shipped one if not given)",
+                            "--name-pool FILE the name pool (the shipped one if not given)"],
+                ("check",): ["FILE the saved case",
+                             "--riddle-table FILE the riddle table (the shipped one if not given)",
+                             "--name-pool FILE the name pool (the shipped one if not given)"],
+                ("show",): ["FILE the saved case"]}
+        for command, lines in said.items():
+            with self.subTest(command=command), mock.patch.dict(os.environ, {"COLUMNS": "200"}):
+                code, out, err = run([*command, "--help"])
+                self.assertEqual((code, err), (0, ""))
+                words = " " + " ".join(out.split()) + " "
+                for line in lines:          # as whole words: nothing run on before or after
+                    self.assertIn(f" {line} ", words)
+
+    def test_each_option_left_out_is_make_case_s_own_default(self):
+        stand_ins = {name: (name,) for name in cli._DEFAULTS}       # not text, so argparse takes each as it is
+        with mock.patch.dict(cli._DEFAULTS, stand_ins):
+            args = cli._parser().parse_args(["case", "1"])
+        lists = {"include": [], "exclude": []}     # names given one at a time, so none given is an empty list
+        self.assertEqual({name: getattr(args, name) for name in stand_ins}, {**stand_ins, **lists})
+        self.assertEqual({name: tuple(cli._DEFAULTS[name]) for name in lists}, {"include": (), "exclude": ()})
+        self.assertEqual(set(cli._DEFAULTS), set(casefile.OPTIONS))
 
     def test_a_command_line_holding_other_than_text_is_refused(self):
         with self.assertRaises(ValueError) as refused:
@@ -539,6 +616,12 @@ class Rebuild(Made):
         self.refused(["case", "-07", *small], 2, "argument SEED: a whole number is written without a leading 0, got '-07'")
         self.refused(["case", "1", "--clues", "999999999"], 1, "clues must be a whole number from 3 to 9, got 999999999")
         self.refused(["case", "1", "--clues", "1000000000"], 2, "argument --clues: must be at most 9 digits long, got 10")
+        self.refused(["case", "1", "--riddle-clues", "1", "1000000000"], 2,
+                     "argument --riddle-clues: must be at most 9 digits long, got 10")
+        self.refused(["case", "1", "--shape", "1", "1", "1", "1000000000"], 2,
+                     "argument --shape: must be at most 9 digits long, got 10")
+        self.refused(["case", "1", "--shape", "1", "1", "1", "999999999"], 1,
+                     "--shape asks for a board of 999999999 names, and the command builds at most 400")
 
 
 class Reads(Made):
@@ -562,12 +645,76 @@ class Reads(Made):
         full = self.write("full.json", text + b" " * (self.MIB - len(text)))
         self.assertEqual(run(["check", full]), (0, f"{full}: proved, and rebuilt the same from seed 1\n", ""))
 
-    # Not while mutmut runs: a mutant that dropped the limit from the read would read /dev/zero until the machine ran
-    # out of memory (the old read did, here). The limit itself is held by the test before, on a file of 1 MiB and one.
-    @unittest.skipUnless(os.path.exists("/dev/zero") and "MUTANT_UNDER_TEST" not in os.environ, "no /dev/zero, or mutmut runs")
-    def test_an_endless_file_is_refused(self):
-        self.refused(["check", "/dev/zero"], 1, "/dev/zero is longer than 1 MiB")
-        self.refused(["case", "1", "--riddle-table", "/dev/zero"], 1, "/dev/zero is longer than 1 MiB")
+    def test_an_endless_file_is_refused_and_read_no_further_than_one_byte_past_the_limit(self):
+        # A stand-in for an endless file such as /dev/zero: it fails the test, safely, if it is read without a size or
+        # past the limit and one byte, so no run of the suite reads a real endless file (one did, and ran out of memory)
+        most = cli._MOST_BYTES + 1
+        real = open
+        reads = []
+
+        class Endless:
+            def __init__(self):
+                self.given = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *raised):
+                return False
+
+            def read(self, size=-1):
+                if size is None or size < 0 or self.given + size > most:
+                    raise AssertionError(f"read {size!r} more bytes after {self.given}: the read has no bound")
+                self.given += size
+                reads.append(size)
+                return b"0" * size
+
+        def opened(path, *rest, **named):
+            return Endless() if path == "endless" else real(path, *rest, **named)
+
+        with mock.patch.object(cli, "open", opened, create=True):
+            for argv in (["check", "endless"], ["show", "endless"], ["case", "1", "--riddle-table", "endless"],
+                         ["case", "1", "--name-pool", "endless"]):
+                with self.subTest(argv=argv):
+                    reads.clear()
+                    self.refused(argv, 1, "endless is longer than 1 MiB (1048576 bytes), the most the command reads")
+                    self.assertEqual(sum(reads), most)
+
+    def test_objects_side_by_side_are_not_nesting(self):
+        # Forty riddles written as objects, one after another: each brace closes what it opened, so the table is one
+        # list deep in one object, however many there are
+        table = dict(SMALL_TABLE, **{f"Q{chr(97 + at // 26)}{chr(97 + at % 26)}": [{"riddle": f"the one who keeps shop {at}"}]
+                                     for at in range(40)})
+        path = self.write("side-by-side.json", json.dumps(table))
+        saved = self.write("side-by-side-case.json", ran("case", "0", "--riddle-table", str(self.table), "--shape", *SMALL_SHAPE)[1])
+        self.assertEqual(run(["check", saved, "--riddle-table", path]),
+                         (0, f"{saved}: proved; not rebuilt: the riddle table differs from the one this case was made from\n", ""))
+
+    def test_a_file_is_parsed_as_utf_8_only_after_its_nesting_is_counted(self):
+        # json reads bytes in UTF-16 or UTF-32 as well, where the count sees other brackets: U+0122 holds the byte of a
+        # quote, so the count took 100000 brackets for text in a string. Each file is read as UTF-8 only, and refused
+        deep = '["\u0122", ' + "[" * 100000 + "]" * 100000 + "]"
+        for coding in ("utf-16-le", "utf-16-be", "utf-32-le"):
+            path = self.write(f"deep-{coding}.json", deep.encode(coding))
+            name = Path(path).name
+            for argv, says in ((["check", path], f"{path}: a saved case must "), (["show", path], f"{path}: a saved case must "),
+                               (["case", "1", "--riddle-table", path], f"{name}: "), (["case", "1", "--name-pool", path], f"{name}: ")):
+                with self.subTest(coding=coding, argv=argv[:3]):
+                    self.refused(argv, 1, says)
+        path = self.write("deep-utf-16-le.json", deep.encode("utf-16-le"))      # the file as it was found, word for word
+        self.refused(["check", path], 1, f"{path}: a saved case must be JSON: Expecting value: line 1 column 2 (char 1)")
+        self.refused(["case", "1", "--name-pool", path], 1, "deep-utf-16-le.json: Expecting value: line 1 column 2 (char 1)")
+
+    def test_nothing_is_written_on_the_way_and_no_temporary_folder_is_needed(self):
+        # Made from the bytes read, in memory: with no temporary folder to be had, case and check work as before
+        small = ("--riddle-table", str(self.table), "--name-pool", str(self.pool), "--shape", *SMALL_SHAPE)
+        saved = self.write("no-temporary.json", ran("case", "0", *small)[1])
+        nowhere = self.write("not-a-folder", "")
+        with mock.patch.object(tempfile, "tempdir", nowhere), mock.patch.object(os, "mkdir", side_effect=PermissionError(errno.EACCES, "Permission denied")):
+            self.assertEqual(run(["case", "0", *small]), ran("case", "0", *small))
+            self.assertEqual(run(["case", "1"]), ran("case", "1"))
+            self.assertEqual(run(["check", saved, *small[:4]]),
+                             (0, f"{saved}: proved, and rebuilt the same from seed 0\n", ""))
 
     def test_each_file_is_read_once_and_made_from_the_bytes_read(self):
         # Each file named is changed on disk just after the command reads it: the case is made from what was read,
@@ -634,7 +781,8 @@ class Reads(Made):
         many = [f"Q{chr(97 + at // 26)}{chr(97 + at % 26)}x" for at in range(401)]
         big = self.write("big.json", json.dumps(dict(data, names=many, shape=[1, 1, 401, 1])))
         for command in ("check", "show"):
-            self.refused([command, big], 1, f"{big}: the command reads a board of at most 400 names, and this one holds 401")
+            self.refused([command, big], 1, f"{big}: names must be a list of names, got a list of 401, and a saved case holds "
+                                            "at most 400")
         # 400 names are read, and load says what is wrong with them
         edge = self.write("edge.json", json.dumps(dict(data, names=many[:400])))
         self.refused(["check", edge], 1, f"{edge}: shape (2, 2, 12, 4) needs 192 names, got 400")
@@ -707,6 +855,12 @@ class Writes(Made):
         self.assertEqual(run(["case", "1", "-o", str(out)]), (0, "", ""))
         self.assertEqual(out.read_bytes(), ran("case", "1")[1].encode("ascii"))
         self.assertEqual(self.leftovers(), [])
+        # the file of its own is named by 16 hex digits, in the folder of the file to write
+        linked = []
+        real = os.link
+        with mock.patch.object(os, "link", side_effect=lambda own, path: linked.append(own) or real(own, path)):
+            self.assertEqual(run(["case", "1", "-o", str(self.where / "named.json")]), (0, "", ""))
+        self.assertRegex(linked[0], "^" + re.escape(str(self.where)) + r"/\.wrong-person-[0-9a-f]{16}\.part$")
         # its mode is what the system's umask makes of a new file, as open would give it
         mask = os.umask(0)
         os.umask(mask)
@@ -751,10 +905,84 @@ class Writes(Made):
 
     def test_a_link_that_fails_leaves_nothing(self):
         out = self.where / "unlinked.json"
-        with mock.patch.object(cli.os, "link", side_effect=OSError(errno.EPERM, "Operation not permitted")):
-            self.refused(["case", "1", "-o", str(out)], 1, f"cannot write {out}: Operation not permitted; nothing was left there")
+        with mock.patch.object(cli.os, "link", side_effect=OSError(errno.EMLINK, "Too many links")):
+            self.refused(["case", "1", "-o", str(out)], 1, f"cannot write {out}: Too many links; nothing was left there")
         self.assertFalse(out.exists())
         self.assertEqual(self.leftovers(), [])
+
+    def test_with_no_hard_links_o_makes_the_file_new_and_writes_it_whole(self):
+        mask = os.umask(0)
+        os.umask(mask)
+        for number in sorted(cli._NO_LINKS):
+            with self.subTest(errno=errno.errorcode[number]):
+                out = self.where / f"no-links-{number}.json"
+                with mock.patch.object(cli.os, "link", side_effect=OSError(number, os.strerror(number))):
+                    self.assertEqual(run(["case", "1", "-o", str(out)]), (0, "", ""))
+                self.assertEqual(out.read_bytes(), ran("case", "1")[1].encode("ascii"))
+                self.assertEqual(out.stat().st_mode & 0o777, 0o666 & ~mask)
+                self.assertEqual(self.leftovers(), [])
+        self.assertEqual(cli._NO_LINKS, {errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP})
+
+    def test_with_no_hard_links_a_name_taken_is_left_as_it_is(self):
+        out = self.where / "no-links-taken.json"
+
+        def taken_first(source, target):
+            Path(target).write_bytes(b"theirs")
+            raise OSError(errno.ENOTSUP, "Operation not supported")
+        with mock.patch.object(cli.os, "link", taken_first):
+            self.refused(["case", "1", "-o", str(out)], 1, f"{out} is there already, and -o writes only a new file")
+        self.assertEqual(out.read_bytes(), b"theirs")
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_file_that_cannot_be_taken_away_is_let_be(self):
+        # Taking a file away again is done when it can be: a removal that fails leaves the write's own outcome
+        out = self.where / "kept-part.json"
+        refused = PermissionError(errno.EACCES, "Permission denied")
+        with mock.patch.object(cli.os, "remove", side_effect=refused):
+            self.assertEqual(run(["case", "1", "-o", str(out)]), (0, "", ""))
+        for part in self.leftovers():
+            (self.where / part).unlink()
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with mock.patch.object(cli, "open", side_effect=full, create=True), mock.patch.object(cli.os, "remove", side_effect=refused):
+            with self.assertRaises(OSError) as raised:
+                cli._write_whole(str(self.where / "kept-whole.json"), b"{}")
+        self.assertIs(raised.exception, full)
+
+    def test_with_no_hard_links_a_write_that_does_not_end_leaves_no_file(self):
+        real = open
+        for stop, says in ((KeyboardInterrupt(), None), (OSError(errno.ENOSPC, "No space left on device"),
+                                                         "No space left on device; nothing was left there")):
+            out = self.where / f"no-links-stopped-{type(stop).__name__}.json"
+            opened = []
+
+            class Stopped:
+                """The second file the command opens, the one at -o's own name, is cut off part way."""
+                def __init__(self, *args):
+                    self.file = real(*args)
+                    opened.append(self)
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *raised):
+                    self.file.close()
+
+                def write(self, data):
+                    if len(opened) < 2:
+                        return self.file.write(data)
+                    self.file.write(data[:10])
+                    self.file.flush()
+                    raise stop
+            with self.subTest(stop=type(stop).__name__), mock.patch.object(cli, "open", Stopped, create=True), \
+                    mock.patch.object(cli.os, "link", side_effect=OSError(errno.ENOTSUP, "Operation not supported")):
+                if says is None:
+                    with self.assertRaises(KeyboardInterrupt):
+                        run(["case", "1", "-o", str(out)])
+                else:
+                    self.refused(["case", "1", "-o", str(out)], 1, f"cannot write {out}: {says}")
+                self.assertEqual(len(opened), 2)
+                self.assertFalse(out.exists())
+                self.assertEqual(self.leftovers(), [])
 
     def test_o_must_name_a_file(self):
         self.refused(["case", "1", "-o", ""], 1, "-o must name a file, and it names none")
@@ -792,7 +1020,9 @@ class Writes(Made):
 
     def test_standard_error_that_cannot_be_written_ends_quietly(self):
         broken = OSError(errno.EPIPE, "Broken pipe")
-        for stderr in (None, Unwritable(broken), Unwritable(broken, "flush")):
+        closed = io.StringIO()
+        closed.close()                          # closed inside Python: its write raises ValueError, not OSError
+        for stderr in (None, Unwritable(broken), Unwritable(broken, "flush"), closed):
             with self.subTest(stderr=type(stderr).__name__):
                 self.assertEqual(run_on(io.StringIO(), stderr, ["case"]), 2)
                 self.assertEqual(run_on(io.StringIO(), stderr, ["case", "-1"]), 1)
