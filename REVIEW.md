@@ -76,7 +76,8 @@ It needs nothing outside Python's standard library. It prints nothing, writes no
 file and uses no network. `src/wrong_person/__init__.py` holds nothing but a line
 about the package; the rest is `src/wrong_person/engine.py`,
 `src/wrong_person/wording.py`, `src/wrong_person/builder.py`,
-`src/wrong_person/clues.py`, the riddle table and the name pool.
+`src/wrong_person/clues.py`, `src/wrong_person/casefile.py`, the riddle table and
+the name pool.
 
 Comes in, from the program that calls it:
 
@@ -102,6 +103,11 @@ Comes in, from the program that calls it:
   `src/wrong_person/clues.py`; a board and the people a clue may name:
   `clues.candidates`; and a case made by any means, to be proved: `clues.prove`,
   which takes a `clues.Case`;
+- a saved case, as text or as UTF-8 bytes, to be read back and proved again:
+  `casefile.load`, in the saved case, `src/wrong_person/casefile.py`; a case to
+  save, with the options it was made with and the digests of the files it was
+  made from: `casefile.save`, which takes a `casefile.Saved`; and bytes to
+  digest: `casefile.digest`;
 - a name to hold to the name rule, and text to take the accents off:
   `wording.name_problem` and `wording.fold`; and two names to compare:
   `builder.near_twins`;
@@ -157,6 +163,14 @@ Goes out, to the program that calls it:
   same case on every supported Python. `clues.make_case` hands over only a case
   that `clues.prove` has passed in the same call, and `clues.prove` hands back the
   case it was given, or refuses it with a `ValueError` that says what failed;
+- a case as saved text, from `casefile.save`: one JSON object in plain ASCII,
+  the same bytes on every supported Python, that the engine's own reader can
+  read as well; and a saved case read back, from `casefile.load`, as a
+  `casefile.Saved` whose case `clues.prove` has passed on what was read. Text
+  that is not a saved case of this format, or whose case is not proved, is
+  refused with a `ValueError` that says what is wrong, and `casefile.save`
+  refuses what `casefile.load` would refuse;
+- the SHA-256 of some bytes, from `casefile.digest`;
 - the rules a clue may be, from `clues.candidates`, on the letter sets in
   `clues.LETTER_SETS`: A to Z, then the crime words in `clues.CRIME_WORDS`;
 - a name pool as a tuple of names without accents, from `builder.load_names`;

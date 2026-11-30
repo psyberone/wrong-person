@@ -18,7 +18,7 @@ import unittest.mock
 from pathlib import Path
 
 import wrong_person
-from wrong_person import builder, clues
+from wrong_person import builder, casefile, clues
 from wrong_person import engine as e
 from wrong_person import wording
 
@@ -1810,11 +1810,32 @@ WAYS_IN = [
       (None, "text or nothing", "killer must be a name or None", "type"),
       (None, "text or nothing", "killer_initial must be one letter A to Z", "type"),
       (None, "list or nothing", "names must be a list of names", "type")]),
+    # A case made by hand on the worked example's board, with one clue about Holly, as a record and as saved text written out
+    # here, so that nothing in the package is called while this file is imported
+    ("save", casefile.save, [(casefile.Saved(
+        clues.Case(BOARD, (e.Rule("line", "is", "Holly", False), e.Rule("name", "ends", "SLAY"), e.Rule("next_to", "contains", "A"),
+                           e.Rule("name", "is", "Michael", False)), "Maxwell", "Amber", "Michael",
+                   (("Amber", wording.Riddle("the light between red and green")), ("Michael", wording.Riddle(RIDDLE)),
+                    ("Holly", wording.Riddle("the plant that decks the halls"))), 0),
+        (("clues", 3), ("riddles", (1, 1)), ("shape", SHAPE), ("place", "US"), ("level", "easy"), ("include", ()), ("exclude", ()),
+         ("killer", None), ("killer_initial", None)), (("riddles", "0" * 64), ("names", "0" * 64))),
+        "none of these", "saved must be a casefile.Saved", "type")]),
+    ("load", casefile.load, [(json.dumps({
+        "format": 1, "shape": list(SHAPE), "names": NAMES, "rules": [["line", "is", "Holly", False], ["name", "ends", "SLAY", True],
+                                                                     ["next_to", "contains", "A", True], ["name", "is", "Michael", False]],
+        "killer": "Maxwell", "victim": "Amber", "decoy": "Michael",
+        "riddles": [[name, {"text": text, "places": None, "victim": True, "level": "easy", "keep_off": [], "who": None}]
+                    for name, text in (("Amber", "the light between red and green"), ("Michael", RIDDLE),
+                                       ("Holly", "the plant that decks the halls"))],
+        "seed": 0, "made_with": {"clues": 3, "riddles": [1, 1], "shape": list(SHAPE), "place": "US", "level": "easy", "include": [],
+                                 "exclude": [], "killer": None, "killer_initial": None},
+        "tables": {"riddles": "0" * 64, "names": "0" * 64}}), "text or bytes", "a saved case must be text or bytes", "type")]),
+    ("digest", casefile.digest, [(b"Ab", "text or bytes", "data to digest must be bytes", "type")]),
 ]
 # Public, and taking what they are given as the ways in made it: they check little (REVIEW.md).
 HELPERS = {"matches", "holds", "letters", "Board.index", "Board.cells"}
 # Records the package makes and hands out.
-RECORDS = {"Audit", "Riddle", "Setup", "Case"}
+RECORDS = {"Audit", "Riddle", "Setup", "Case", "Saved"}
 # A riddle table in memory has its problems listed, not raised (REVIEW.md): test_a_table_of_the_wrong_kind_is_listed_not_raised.
 LISTED = {"check_riddles"}
 # Every module of the package, found in its folder, so a new module is held to a row for each public name without being listed.
