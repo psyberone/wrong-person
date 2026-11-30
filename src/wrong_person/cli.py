@@ -11,15 +11,19 @@ check and show read a saved case with casefile.load, so they never take one that
 --riddle-table and --name-pool for files other than the shipped ones.
 
 A refusal is one line on standard error that starts "wrong-person: ", never a Python traceback: the exit code is 1
-when the package refuses what it was given, and 2 when the command line cannot be read.
+when the package refuses what it was given or standard output cannot be written, and 2 when the command line cannot
+be read. The command reads each file it is given once and at most 1 MiB of it, and builds or reads a board of at most
+400 names; -o writes a file of its own first and links it into place, so a file is there whole or not at all.
 """
 import argparse
+import contextlib
 import importlib.resources
 import inspect
 import json
 import math
 import os
 import re
+import secrets
 import sys
 import tempfile
 
@@ -62,6 +66,10 @@ class _Parser(argparse.ArgumentParser):
 
     def error(self, message):
         raise _CommandLine(_cut(message, _PASSED))
+
+    def print_help(self, file=None):
+        """--help, written as all the command's output is: a stream that cannot take it is told, not passed over."""
+        _put(self.format_help())
 
 
 def _whole(most):
@@ -175,20 +183,30 @@ def _copied(folder, kind, path, data):
 
 
 def _write_new(path, data):
-    """Write `data` to a new file at `path`; a path that is there already is refused, and a file that cannot be written
-    in full is taken away again."""
+    """Write `data` to a new file at `path`, whole or not at all. It is written to a file of its own in the same folder
+    first, then linked to `path`, which never replaces a file that is there: a path that is there already, or is taken
+    before the link, is refused and left as it was. The file of its own is taken away however the write ends, Ctrl-C
+    among it."""
+    if not path:
+        raise ValueError("-o must name a file, and it names none")
+    if os.path.lexists(path):
+        raise ValueError(f"{_named(path)} is there already, and -o writes only a new file")
+    own = os.path.join(os.path.dirname(path), f".wrong-person-{secrets.token_hex(8)}.part")
     try:
-        file = open(path, "xb")
-    except FileExistsError as error:
-        raise ValueError(f"{_named(path)} is there already, and -o writes only a new file") from error
-    except (OSError, ValueError) as error:
+        handle = os.open(own, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)     # the umask applies, as to open's
+    except (OSError, ValueError) as error:          # ValueError: a path holding a null character
         raise ValueError(f"cannot write {_named(path)}: {_why(error)}") from error
     try:
-        with file:
+        with open(handle, "wb") as file:
             file.write(data)
+        os.link(own, path)
+    except FileExistsError as error:
+        raise ValueError(f"{_named(path)} is there already, and -o writes only a new file") from error
     except OSError as error:
-        os.remove(path)
         raise ValueError(f"cannot write {_named(path)}: {_why(error)}; nothing was left there") from error
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(own)
 
 
 def _case(args):
@@ -203,9 +221,9 @@ def _case(args):
     if casefile.load(text) != saved:            # the proof runs on the very text that is written (#9)
         raise ValueError("the saved text did not read back as the case that was made, so it was not written")
     if args.out is None:
-        sys.stdout.write(text)
-    else:
-        _write_new(args.out, text.encode("ascii"))
+        return text
+    _write_new(args.out, text.encode("ascii"))
+    return None
 
 
 def _board_size(data):
@@ -270,10 +288,48 @@ def _sheet(path):
     return "\n\n".join(parts) + "\n"
 
 
-def _printed(text):
-    """`text` as standard output can hold it: a character its encoding has no form for is written as its escape."""
-    encoding = getattr(sys.stdout, "encoding", None)
+def _printed(text, stream):
+    """`text` as `stream` can hold it: a character its encoding has no form for is written as its escape."""
+    encoding = getattr(stream, "encoding", None)
     return text if encoding is None else text.encode(encoding, "backslashreplace").decode(encoding)
+
+
+def _quiet(stream):
+    """Point a stream that could not be written at os.devnull, when it has a file of its own, so that what is left in it
+    goes nowhere and Python's flush at exit has nothing to fail on."""
+    try:
+        target = stream.fileno()
+        nothing = os.open(os.devnull, os.O_WRONLY)
+    except (OSError, ValueError):                   # no file of its own (io.UnsupportedOperation), or none to open
+        return
+    os.dup2(nothing, target)
+    os.close(nothing)
+
+
+def _put(text):
+    """Write `text` to standard output and flush it, or a ValueError that says it cannot be: closed (None), a broken
+    pipe, a full device. After a failed write, standard output points at nothing."""
+    stream = sys.stdout
+    if stream is None:
+        raise ValueError("cannot write to standard output: it is closed")
+    try:
+        stream.write(_printed(text, stream))
+        stream.flush()
+    except (OSError, ValueError) as error:         # ValueError: a stream closed in Python
+        _quiet(stream)
+        raise ValueError(f"cannot write to standard output: {_why(error)}") from error
+
+
+def _tell(line):
+    """Write a line to standard error, when it can be: one that is closed or cannot be written is let be."""
+    stream = sys.stderr
+    if stream is None:
+        return
+    try:
+        stream.write(_printed(line, stream))
+        stream.flush()
+    except (OSError, ValueError):
+        _quiet(stream)
 
 
 def _one_line(text):
@@ -284,7 +340,10 @@ def _one_line(text):
 def main(argv=None):
     """Run the command on `argv`, a list of text (sys.argv[1:] when None) -> the exit code: 0 when done, 1 when the
     package refused what it was given, 2 when the command line cannot be read. It writes only to sys.stdout and
-    sys.stderr, and a file only where -o says. Anything else as `argv` is refused with a ValueError."""
+    sys.stderr, and a file only where -o says, whole or not at all. Standard output that cannot be written (closed, a
+    broken pipe, a full device) is told on standard error, exit 1, and is then pointed at os.devnull; standard error
+    that cannot be written is let be. Each line it writes that can hold what it was given has its control characters
+    written as escapes. Anything else as `argv` is refused with a ValueError."""
     if argv is None:
         argv = sys.argv[1:]
     elif not isinstance(argv, list):
@@ -295,17 +354,19 @@ def main(argv=None):
     try:
         args = _parser().parse_args(argv)
         if args.command == "case":
-            _case(args)
+            out = _case(args)
         elif args.command == "check":
-            sys.stdout.write(_printed(_one_line(_check(args)) + "\n"))
+            out = _one_line(_check(args)) + "\n"
         else:
-            sys.stdout.write(_printed(_sheet(args.file)))
+            out = _sheet(args.file)
+        if out is not None:
+            _put(out)
     except SystemExit as done:                  # argparse's --help, printed in full
         return done.code
     except _CommandLine as error:
-        sys.stderr.write(f"{PROG}: {_one_line(str(error))}\n")
+        _tell(f"{PROG}: {_one_line(str(error))}\n")
         return 2
     except (ValueError, OSError) as error:
-        sys.stderr.write(f"{PROG}: {_one_line(str(error))}\n")
+        _tell(f"{PROG}: {_one_line(str(error))}\n")
         return 1
     return 0

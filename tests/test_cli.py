@@ -11,6 +11,7 @@ import json
 import os
 import re
 import runpy
+import stat
 import subprocess
 import sys
 import tempfile
@@ -300,8 +301,9 @@ class Case(Made):
                 raise OSError(errno.ENOSPC, "No space left on device")
 
         with mock.patch.object(cli, "open", Full, create=True):
-            self.refused(["case", "1", "-o", str(out)], 1, f"cannot write {out}: No space left on device")
+            self.refused(["case", "1", "-o", str(out)], 1, f"cannot write {out}: No space left on device; nothing was left there")
         self.assertFalse(out.exists())
+        self.assertEqual([path.name for path in self.where.iterdir() if path.name.startswith(".wrong-person-")], [])
 
     def test_each_refusal_is_one_line(self):
         missing = str(self.where / "missing.json")
@@ -613,6 +615,177 @@ class Reads(Made):
         path = self.write("huge-seed.json", casefile.save(dataclasses.replace(
             casefile.load(ran("case", "1")[1]), case=dataclasses.replace(casefile.load(ran("case", "1")[1]).case, seed=huge))))
         self.refused(["check", path], 1, f"{path}: proved, but seed {str(huge)[:60]}... rebuilds it as another case")
+
+
+class Unwritable(io.StringIO):
+    """A stand-in stream that takes nothing: each write, or each flush, raises the OSError given, as a full device does."""
+
+    def __init__(self, error, on="write"):
+        super().__init__()
+        self.error, self.on = error, on
+
+    def write(self, text):
+        if self.on == "write":
+            raise self.error
+        return super().write(text)
+
+    def flush(self):
+        if self.on == "flush":
+            raise self.error
+
+
+def run_on(stdout, stderr, argv):
+    """main(argv) with standard output and standard error as given, None among them -> the exit code."""
+    with mock.patch.object(sys, "stdout", stdout), mock.patch.object(sys, "stderr", stderr):
+        return cli.main(argv)
+
+
+class Writes(Made):
+    """Every write the command makes: a file through -o, whole or not at all; standard output and standard error that
+    cannot be written, told in one line and exit 1, or exit quietly; and each line the terminal is shown kept to one
+    line, its control characters written as escapes (#10)."""
+
+    def leftovers(self):
+        return sorted(path.name for path in self.where.iterdir() if path.name.startswith(".wrong-person-"))
+
+    def test_o_writes_through_a_file_of_its_own_and_leaves_nothing_else(self):
+        out = self.where / "whole.json"
+        self.assertEqual(run(["case", "1", "-o", str(out)]), (0, "", ""))
+        self.assertEqual(out.read_bytes(), ran("case", "1")[1].encode("ascii"))
+        self.assertEqual(self.leftovers(), [])
+        # its mode is what the system's umask makes of a new file, as open would give it
+        mask = os.umask(0)
+        os.umask(mask)
+        self.assertEqual(out.stat().st_mode & 0o777, 0o666 & ~mask)
+
+    def test_an_interrupted_write_leaves_no_file(self):
+        out = self.where / "stopped.json"
+        real = open
+
+        class Stopped:
+            """A file the command opens, whose write is cut off part way by Ctrl-C."""
+            def __init__(self, *opened):
+                self.file = real(*opened)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *raised):
+                self.file.close()
+
+            def write(self, data):
+                self.file.write(data[:10])
+                self.file.flush()
+                raise KeyboardInterrupt
+        with mock.patch.object(cli, "open", Stopped, create=True), self.assertRaises(KeyboardInterrupt):
+            run(["case", "1", "-o", str(out)])
+        self.assertFalse(out.exists())
+        self.assertEqual(self.leftovers(), [])
+        self.assertEqual(run(["case", "1", "-o", str(out)]), (0, "", ""))        # and the rerun writes it
+
+    def test_a_name_taken_between_the_check_and_the_link_is_left_as_it_is(self):
+        out = self.where / "taken.json"
+        real = os.link
+
+        def taken_first(source, target):
+            Path(target).write_bytes(b"theirs")
+            return real(source, target)
+        with mock.patch.object(cli.os, "link", taken_first):
+            self.refused(["case", "1", "-o", str(out)], 1, f"{out} is there already, and -o writes only a new file")
+        self.assertEqual(out.read_bytes(), b"theirs")
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_link_that_fails_leaves_nothing(self):
+        out = self.where / "unlinked.json"
+        with mock.patch.object(cli.os, "link", side_effect=OSError(errno.EPERM, "Operation not permitted")):
+            self.refused(["case", "1", "-o", str(out)], 1, f"cannot write {out}: Operation not permitted; nothing was left there")
+        self.assertFalse(out.exists())
+        self.assertEqual(self.leftovers(), [])
+
+    def test_o_must_name_a_file(self):
+        self.refused(["case", "1", "-o", ""], 1, "-o must name a file, and it names none")
+        self.assertEqual(self.leftovers(), [])
+
+    def test_standard_output_that_is_closed(self):
+        path = self.write("closed.json", ran("case", "1")[1])
+        for argv in (["case", "1"], ["check", path], ["show", path], ["--help"]):
+            with self.subTest(argv=argv[0]):
+                err = io.StringIO()
+                self.assertEqual(run_on(None, err, argv), 1)
+                self.assertEqual(err.getvalue(), "wrong-person: cannot write to standard output: it is closed\n")
+
+    def test_standard_output_on_a_full_device(self):
+        path = self.write("full-out.json", ran("case", "1")[1])
+        for argv in (["case", "1"], ["check", path], ["show", path], ["case", "--help"]):
+            for on in ("write", "flush"):
+                with self.subTest(argv=argv[0], on=on):
+                    err = io.StringIO()
+                    self.assertEqual(run_on(Unwritable(OSError(errno.ENOSPC, "No space left on device"), on), err, argv), 1)
+                    self.assertEqual(err.getvalue(), "wrong-person: cannot write to standard output: No space left on device\n")
+
+    def test_standard_output_on_a_broken_pipe_is_told_and_then_points_at_nothing(self):
+        path = self.write("piped.json", ran("case", "1")[1])
+        for argv in (["case", "1"], ["check", path], ["show", path], ["--help"]):
+            with self.subTest(argv=argv[0]):
+                reading, writing = os.pipe()
+                os.close(reading)
+                with open(writing, "w", encoding="ascii") as out:
+                    err = io.StringIO()
+                    self.assertEqual(run_on(out, err, argv), 1)
+                    self.assertEqual(err.getvalue(), "wrong-person: cannot write to standard output: Broken pipe\n")
+                    out.write("more")
+                    out.flush()             # what is left goes nowhere now, so Python's flush at exit cannot fail
+
+    def test_standard_error_that_cannot_be_written_ends_quietly(self):
+        broken = OSError(errno.EPIPE, "Broken pipe")
+        for stderr in (None, Unwritable(broken), Unwritable(broken, "flush")):
+            with self.subTest(stderr=type(stderr).__name__):
+                self.assertEqual(run_on(io.StringIO(), stderr, ["case"]), 2)
+                self.assertEqual(run_on(io.StringIO(), stderr, ["case", "-1"]), 1)
+                self.assertEqual(run_on(None, stderr, ["case", "1"]), 1)
+        reading, writing = os.pipe()
+        os.close(reading)
+        with open(writing, "w", encoding="ascii") as err:
+            self.assertEqual(run_on(io.StringIO(), err, ["case"]), 2)
+            self.assertTrue(stat.S_ISCHR(os.fstat(err.fileno()).st_mode))     # os.devnull, now
+            err.write("more")
+            err.flush()
+        # and a stream with a file that cannot be pointed at nothing is left as it is
+        reading, writing = os.pipe()
+        os.close(reading)
+        err = open(writing, "w", encoding="ascii")
+        with mock.patch.object(cli.os, "open", side_effect=OSError(errno.EMFILE, "Too many open files")):
+            self.assertEqual(run_on(io.StringIO(), err, ["case"]), 2)
+        self.assertTrue(stat.S_ISFIFO(os.fstat(err.fileno()).st_mode))
+        with contextlib.suppress(BrokenPipeError):      # what it holds still cannot be written
+            err.close()
+
+    def test_a_broken_pipe_leaves_nothing_for_the_flush_at_exit(self):
+        reading, writing = os.pipe()
+        os.close(reading)
+        try:
+            done = subprocess.run([sys.executable, "-m", "wrong_person", "case", "1"], stdout=writing, stderr=subprocess.PIPE,
+                                  text=True, env=dict(os.environ, PYTHONPATH=str(PACKAGE.parent)), cwd=ROOT, timeout=120)
+        finally:
+            os.close(writing)
+        self.assertEqual((done.returncode, done.stderr), (1, "wrong-person: cannot write to standard output: Broken pipe\n"))
+
+    def test_each_line_the_terminal_is_shown_is_one_line(self):
+        odd = "a\nb\x1bc"
+        path = self.write(odd + ".json", ran("case", "1")[1])
+        shown = path.replace(odd, "a\\nb\\x1bc")
+        self.assertEqual(run(["check", path]), (0, f"{shown}: proved, and rebuilt the same from seed 1\n", ""))
+        self.refused(["case", "1", odd], 2, "unrecognized arguments: a\\nb\\x1bc\n")
+        self.refused(["check", str(self.where / ("no" + odd))], 1, f"cannot read {self.where}/noa\\nb\\x1bc: ")
+        # what show prints holds names, which are letters only, and riddles, which the proof holds to what can go on a
+        # page: an ESC or a newline in either is refused, in one line
+        data = json.loads(ran("case", "1")[1])
+        names = [("Ed" + mark + "ie" if at == 5 else name) for at, name in enumerate(data["names"]) for mark in ["\x1b"]]
+        for edited in (dict(data, names=names),
+                       dict(data, riddles=[[name, dict(marks, text="the one\x1b[31m")] for name, marks in data["riddles"]]),
+                       dict(data, riddles=[[name, dict(marks, text="the one\nwho")] for name, marks in data["riddles"]])):
+            err = self.refused(["show", self.write("odd-show.json", json.dumps(edited))], 1, "")
+            self.assertNotIn("\x1b", err)
 
 
 class Show(Made):

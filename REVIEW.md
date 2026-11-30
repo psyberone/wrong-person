@@ -187,7 +187,11 @@ Goes out, to the program that calls it:
   standard output, a saved case in a new file where it is told to write one, and
   each refusal as one line on standard error, never a traceback. It writes a
   saved case only once `casefile.load` has read its text back, proved it, and
-  found it the case that was made;
+  found it the case that was made. Told to write a file, it writes one of its
+  own in the same folder first and links it into place, never over a file that
+  is there, so the file is there whole or not at all. Standard output that cannot
+  be written, closed, a broken pipe or a full device, is told on standard error
+  with exit code 1; standard error that cannot be written is let be;
 - the rules a clue may be, from `clues.candidates`, on the letter sets in
   `clues.LETTER_SETS`: A to Z, then the crime words in `clues.CRIME_WORDS`;
 - a name pool as a tuple of names without accents, from `builder.load_names`;
