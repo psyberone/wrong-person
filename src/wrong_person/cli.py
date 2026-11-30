@@ -77,8 +77,12 @@ def _parser():
     killer.add_argument("--killer", default=_DEFAULTS["killer"], metavar="NAME", help="the killer's name")
     killer.add_argument("--killer-initial", default=_DEFAULTS["killer_initial"], metavar="X",
                         help="the letter the killer's name starts with")
-    case.add_argument("--riddle-table", dest="table", metavar="FILE", help="the riddle table (the shipped one if not given)")
-    case.add_argument("--name-pool", dest="pool", metavar="FILE", help="the name pool (the shipped one if not given)")
+    check = commands.add_parser("check", help="prove a saved case, and rebuild it when its files are at hand")
+    check.add_argument("file", metavar="FILE", help="the saved case")
+    for command in (case, check):
+        command.add_argument("--riddle-table", dest="table", metavar="FILE",
+                             help="the riddle table (the shipped one if not given)")
+        command.add_argument("--name-pool", dest="pool", metavar="FILE", help="the name pool (the shipped one if not given)")
     return parser
 
 
@@ -96,21 +100,19 @@ def _read(path):
         raise ValueError(f"cannot read {path}: {_why(error)}") from error
 
 
-def _files(table, pool):
-    """The riddle table, the name pool (None for the shipped one, which make_case reads itself) and the digests of the
-    two files, from the paths given or the files shipped in the package."""
+def _digests(table, pool):
+    """The digests of the riddle table and the name pool, as Saved.tables holds them, of the files at the paths given or
+    of the files shipped in the package."""
     shipped = importlib.resources.files("wrong_person")
-    if table is None:
-        riddles, table_digest = wording.load_riddles(), casefile.digest(shipped.joinpath("riddles.json").read_bytes())
-    else:
-        table_digest = casefile.digest(_read(table))
-        riddles = wording.load_riddles(table)
-    if pool is None:
-        names, pool_digest = None, casefile.digest(shipped.joinpath("names.json").read_bytes())
-    else:
-        pool_digest = casefile.digest(_read(pool))
-        names = list(builder.load_names(pool))
-    return riddles, names, (("riddles", table_digest), ("names", pool_digest))
+    table_bytes = shipped.joinpath("riddles.json").read_bytes() if table is None else _read(table)
+    pool_bytes = shipped.joinpath("names.json").read_bytes() if pool is None else _read(pool)
+    return ("riddles", casefile.digest(table_bytes)), ("names", casefile.digest(pool_bytes))
+
+
+def _made(args, seed, made_with):
+    """The case make_case makes from the files the command line names, or the shipped ones."""
+    names = None if args.pool is None else list(builder.load_names(args.pool))     # None: make_case reads the shipped one
+    return clues.make_case(wording.load_riddles(args.table), seed, **dict(made_with), names=names)
 
 
 def _write_new(path, data):
@@ -131,10 +133,10 @@ def _write_new(path, data):
 
 
 def _case(args):
-    riddles, names, tables = _files(args.table, args.pool)
+    tables = _digests(args.table, args.pool)
     made_with = tuple((key, tuple(value) if isinstance(value, list) else value)
                       for key, value in ((key, getattr(args, key)) for key in casefile.OPTIONS))
-    saved = casefile.Saved(clues.make_case(riddles, args.seed, **dict(made_with), names=names), made_with, tables)
+    saved = casefile.Saved(_made(args, args.seed, made_with), made_with, tables)
     text = casefile.save(saved)
     if casefile.load(text) != saved:            # the proof runs on the very text that is written (#9)
         raise ValueError("the saved text did not read back as the case that was made, so it was not written")
@@ -142,6 +144,33 @@ def _case(args):
         sys.stdout.write(text)
     else:
         _write_new(args.out, text.encode("ascii"))
+
+
+def _loaded(path):
+    """The saved case in the file at `path`, read back and proved, or a ValueError that names the file."""
+    data = _read(path)
+    try:
+        return casefile.load(data)
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from error
+
+
+def _check(args):
+    saved = _loaded(args.file)
+    seed = saved.case.seed
+    differ = [what for what, (key, digest), made in zip(("the riddle table", "the name pool"), _digests(args.table, args.pool),
+                                                         saved.tables) if (key, digest) != made]
+    if differ:
+        told = (f"{differ[0]} differs from the one" if len(differ) == 1
+                else f"{' and '.join(differ)} differ from the ones")
+        return f"{args.file}: proved; not rebuilt: {told} this case was made from"
+    try:
+        again = _made(args, seed, saved.made_with)
+    except ValueError as error:
+        raise ValueError(f"{args.file}: proved, but it cannot be rebuilt: {error}") from error
+    if again != saved.case:
+        raise ValueError(f"{args.file}: proved, but seed {seed} rebuilds it as another case")
+    return f"{args.file}: proved, and rebuilt the same from seed {seed}"
 
 
 def _one_line(text):
@@ -162,7 +191,10 @@ def main(argv=None):
         raise ValueError(f"argv must be a list of text, got a list holding {wrong}")
     try:
         args = _parser().parse_args(argv)
-        _case(args)
+        if args.command == "case":
+            _case(args)
+        else:
+            sys.stdout.write(_one_line(_check(args)) + "\n")
     except SystemExit as done:                  # argparse's --help, printed in full
         return done.code
     except _CommandLine as error:

@@ -3,6 +3,7 @@
 Run from the repository root:  PYTHONPATH=src python3 -m unittest discover -s tests -v
 """
 import contextlib
+import dataclasses
 import errno
 import functools
 import io
@@ -302,6 +303,102 @@ class Case(Made):
     def test_the_package_installs_the_command(self):
         self.assertIn('[project.scripts]\nwrong-person = "wrong_person.cli:main"\n',
                       (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+
+
+
+def loads_words(text):
+    """What casefile.load says of a saved text it refuses, word for word."""
+    try:
+        casefile.load(text)
+    except ValueError as error:
+        return str(error)
+    raise AssertionError("the text was not refused")
+
+
+class Check(Made):
+    """`wrong-person check FILE` proves a saved case and, when the files it was made from are the ones at hand, rebuilds it."""
+
+    def write(self, name, text):
+        """A saved case written to a file of the class's folder -> its path, as text."""
+        path = self.where / name
+        path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
+        return str(path)
+
+    def case_1(self):
+        return casefile.load(ran("case", "1")[1])
+
+    def resaved(self, name, **changes):
+        """Case 1 saved again with `changes` to its record (case, made_with or tables), through save, so it proves."""
+        return self.write(name, casefile.save(dataclasses.replace(self.case_1(), **changes)))
+
+    def test_it_proves_and_rebuilds(self):
+        path = self.write("one.json", ran("case", "1")[1])
+        self.assertEqual(run(["check", path]), (0, f"{path}: proved, and rebuilt the same from seed 1\n", ""))
+
+    def test_an_edited_case_is_refused_in_loads_own_words(self):
+        data = json.loads(ran("case", "1")[1])
+        killer, victim = data["killer"], data["victim"]
+        first = data["names"].index(killer)
+        second = first - 1                              # the killer and the name before, on case 1's board
+
+        def swapped(names):
+            names[first], names[second] = names[second], names[first]
+
+        rules = [list(rule) for rule in data["rules"]]
+        rules[0][3] = not rules[0][3]
+        edits = {"a rule": dict(data, rules=rules),
+                 "two names swapped": dict(data, names=[*data["names"]]),
+                 "the killer": dict(data, killer=next(name for name in data["names"] if name not in (killer, victim, data["decoy"]))),
+                 "a riddle that holds the name": dict(data, riddles=[[name, dict(marks, text=f"the one called {name}")]
+                                                                       for name, marks in data["riddles"]])}
+        swapped(edits["two names swapped"]["names"])
+        for what, edited in edits.items():
+            with self.subTest(edit=what):
+                text = json.dumps(edited, indent=1)
+                path = self.write("edited.json", text)
+                self.assertEqual(run(["check", path]), (1, "", f"wrong-person: {path}: {loads_words(text)}\n"))
+
+    def test_a_file_that_is_not_a_saved_case_is_refused(self):
+        rows = [("empty.json", b"", "a saved case must be JSON"), ("latin.json", b"\xff", "a saved case must be UTF-8 text"),
+                ("open.json", b"{", "a saved case must be JSON"), ("list.json", b"[]", "a saved case must be a JSON object")]
+        for name, data, start in rows:
+            with self.subTest(file=name):
+                path = self.write(name, data)
+                self.refused(["check", path], 1, f"{path}: {start}")
+        self.refused(["check", str(self.where / "missing.json")], 1, f"cannot read {self.where / 'missing.json'}: ")
+        self.refused(["check", str(self.where)], 1, f"cannot read {self.where}: ")
+        self.refused(["check"], 2, "the following arguments are required: FILE")
+
+    def test_a_rebuild_that_gives_another_case_is_refused(self):
+        path = self.resaved("seed2.json", case=dataclasses.replace(self.case_1().case, seed=2))
+        self.assertEqual(run(["check", path]), (1, "", f"wrong-person: {path}: proved, but seed 2 rebuilds it as another case\n"))
+
+    def test_a_rebuild_that_is_refused_is_one_line(self):
+        tiny = self.write("tiny-table.json", json.dumps({"Amos": ["the one who rings the bell"]}))
+        tables = (("riddles", casefile.digest(Path(tiny).read_bytes())), self.case_1().tables[1])
+        path = self.resaved("tiny-made.json", tables=tables)
+        self.assertEqual(run(["check", path, "--riddle-table", tiny]),
+                         (1, "", f"wrong-person: {path}: proved, but it cannot be rebuilt: the riddle table has 1 people for "
+                                 "US at easy, and a board needs 6\n"))
+
+    def test_a_case_made_from_other_files_is_proved_and_not_rebuilt(self):
+        other = "f" * 64
+        rows = [((("riddles", other), self.case_1().tables[1]), "the riddle table differs from the one"),
+                ((self.case_1().tables[0], ("names", other)), "the name pool differs from the one"),
+                ((("riddles", other), ("names", other)), "the riddle table and the name pool differ from the ones")]
+        for tables, says in rows:
+            with self.subTest(says=says):
+                path = self.resaved("other.json", tables=tables)
+                self.assertEqual(run(["check", path]), (0, f"{path}: proved; not rebuilt: {says} this case was made from\n", ""))
+
+    def test_the_files_a_case_was_made_from_can_be_named(self):
+        code, out, err = ran("case", "0", "--riddle-table", str(self.table), "--name-pool", str(self.pool), "--shape", *SMALL_SHAPE)
+        path = self.write("small-made.json", out)
+        self.assertEqual(run(["check", path])[1], f"{path}: proved; not rebuilt: the riddle table and the name pool differ "
+                                                  "from the ones this case was made from\n")
+        self.assertEqual(run(["check", path, "--riddle-table", str(self.table), "--name-pool", str(self.pool)]),
+                         (0, f"{path}: proved, and rebuilt the same from seed 0\n", ""))
+        self.refused(["check", path, "--name-pool", str(self.where / "missing.json")], 1, "cannot read ")
 
 
 if __name__ == "__main__":
