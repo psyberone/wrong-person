@@ -469,7 +469,7 @@ def sweep(seeds):
 
     Under mutmut the tests that reach a mutant run again for each one, and every mutant in the board builder, the
     engine or the wording reaches make_case. The whole sweep, 200 seeds and 80 more with options, there overran the
-    mutation job's 20 minutes. A mutant is still killed by the cheaper tests and by the seeds left; the whole sweep
+    mutation job's limit, 20 minutes then. A mutant is still killed by the cheaper tests and by the seeds left; the whole sweep
     holds in every ordinary run, on each Python the tests run on. mutmut 3 sets MUTANT_UNDER_TEST through the whole
     of its run, and no ordinary run sets it."""
     return range(seeds // 10 if "MUTANT_UNDER_TEST" in os.environ else seeds)

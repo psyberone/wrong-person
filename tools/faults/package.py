@@ -2374,4 +2374,8 @@ FAULTS = [
     ("E659 [u11r] the draws that fell short go untold when only one did",
      CM + "test_every_way_to_no_case_says_what_was_tried",
      [(C, "    short = \"\" if built == BOARDS else", "    short = \"\" if built >= BOARDS - 1 else")]),
+    ("E660 [u11r] the mutation job keeps its old limit of 20 minutes",
+     "test_workflow.Workflow.test_every_job_has_a_time_limit_and_the_scans_own_limit_on_git_is_well_inside_its_jobs",
+     [(".github/workflows/checks.yml", "    name: mutation\n    runs-on: ubuntu-24.04\n    timeout-minutes: 30\n",
+       "    name: mutation\n    runs-on: ubuntu-24.04\n    timeout-minutes: 20\n")]),
 ]
