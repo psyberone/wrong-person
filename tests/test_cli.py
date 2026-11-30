@@ -485,6 +485,136 @@ class Check(Made):
 
 
 
+class Reads(Made):
+    """What the command reads: each file a person names at most 1 MiB, read once and nested at most 32 deep, a board of
+    at most 400 names, and what a message quotes of it all cut short (#10)."""
+
+    MIB = 1 << 20
+
+    def case_1_file(self, name):
+        return self.write(name, ran("case", "1")[1])
+
+    def test_a_file_longer_than_1_mib_is_refused_naming_the_limit(self):
+        long = self.write("long.json", b" " * (self.MIB + 1))
+        says = f"{long} is longer than 1 MiB (1048576 bytes), the most the command reads"
+        for argv in (["check", long], ["show", long], ["case", "1", "--riddle-table", long], ["case", "1", "--name-pool", long],
+                     ["check", self.case_1_file("for-long.json"), "--riddle-table", long]):
+            with self.subTest(argv=argv[:3]):
+                self.refused(argv, 1, says)
+        # 1 MiB itself is read: case 1's saved text, with spaces after it to make it up
+        text = ran("case", "1")[1].encode("ascii")
+        full = self.write("full.json", text + b" " * (self.MIB - len(text)))
+        self.assertEqual(run(["check", full]), (0, f"{full}: proved, and rebuilt the same from seed 1\n", ""))
+
+    # Not while mutmut runs: a mutant that dropped the limit from the read would read /dev/zero until the machine ran
+    # out of memory (the old read did, here). The limit itself is held by the test before, on a file of 1 MiB and one.
+    @unittest.skipUnless(os.path.exists("/dev/zero") and "MUTANT_UNDER_TEST" not in os.environ, "no /dev/zero, or mutmut runs")
+    def test_an_endless_file_is_refused(self):
+        self.refused(["check", "/dev/zero"], 1, "/dev/zero is longer than 1 MiB")
+        self.refused(["case", "1", "--riddle-table", "/dev/zero"], 1, "/dev/zero is longer than 1 MiB")
+
+    def test_each_file_is_read_once_and_made_from_the_bytes_read(self):
+        # Each file named is changed on disk just after the command reads it: the case is made from what was read,
+        # and digested from the same bytes
+        tiny = json.dumps({"Amos": ["the one who rings the bell"]}).encode("utf-8")
+        table, pool = self.where / "once-table.json", self.where / "once-pool.json"
+        reads = []
+        real = cli._read
+
+        def read_then_change(path):
+            data = real(path)
+            reads.append(path)
+            Path(path).write_bytes(tiny if path == str(table) else b"{}")
+            return data
+
+        for argv in (["case", "0", "--riddle-table", str(table), "--name-pool", str(pool), "--shape", *SMALL_SHAPE],):
+            table.write_bytes(self.table.read_bytes())
+            pool.write_bytes(self.pool.read_bytes())
+            with mock.patch.object(cli, "_read", read_then_change):
+                code, out, err = run(argv)
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(reads, [str(table), str(pool)])
+            self.assertEqual(casefile.load(out), self.small("--name-pool", str(self.pool)))
+        # and check reads the saved case and each file once
+        saved = self.write("once.json", out)
+        table.write_bytes(self.table.read_bytes())
+        pool.write_bytes(self.pool.read_bytes())
+        reads.clear()
+        with mock.patch.object(cli, "_read", read_then_change):
+            self.assertEqual(run(["check", saved, "--riddle-table", str(table), "--name-pool", str(pool)]),
+                             (0, f"{saved}: proved, and rebuilt the same from seed 0\n", ""))
+        self.assertEqual(reads, [saved, str(table), str(pool)])
+        # a riddle table and a name pool of the same name, in two folders, are each read as themselves
+        for kind, source in (("t", self.table), ("p", self.pool)):
+            (self.where / kind).mkdir(exist_ok=True)
+            (self.where / kind / "same.json").write_bytes(source.read_bytes())
+        code, out, err = run(["case", "0", "--riddle-table", str(self.where / "t" / "same.json"), "--name-pool",
+                              str(self.where / "p" / "same.json"), "--shape", *SMALL_SHAPE])
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(casefile.load(out).case, self.small("--name-pool", str(self.pool)).case)
+
+    def test_a_file_nested_too_deeply_is_refused_before_it_is_read_as_json(self):
+        deep = self.write("deep.json", "[" * 100000 + "]" * 100000)
+        deep_33 = self.write("deep33.json", '{"names": ' * 33 + "1" + "}" * 33)
+        for argv, says in ((["check", deep], f"{deep}: a saved case may be nested at most 32 deep"),
+                           (["show", deep_33], f"{deep_33}: a saved case may be nested at most 32 deep"),
+                           (["case", "1", "--riddle-table", deep], f"{deep} may be nested at most 32 deep, and this is nested deeper"),
+                           (["case", "1", "--name-pool", deep_33], f"{deep_33} may be nested at most 32 deep")):
+            with self.subTest(argv=argv):
+                self.refused(argv, 1, says)
+
+    def test_a_board_of_more_than_400_names_is_not_built(self):
+        self.refused(["case", "1", "--shape", "1", "1", "401", "1"], 1,
+                     "--shape asks for a board of 401 names, and the command builds at most 400")
+        self.refused(["case", "1", "--shape", "9", "9", "99", "9"], 1, "--shape asks for a board of 72171 names")
+        # 400 is let through to make_case, which is stood in for here, as a board of 400 takes a second to build
+        with mock.patch.object(clues, "make_case", side_effect=ValueError("make_case was asked")):
+            self.refused(["case", "1", "--shape", "1", "1", "100", "4"], 1, "make_case was asked")
+        # a shape that is not four positive numbers is make_case's to refuse, whatever it multiplies to
+        self.refused(["case", "1", "--shape", "-1", "-1", "401", "1"], 1, "shape must be four positive whole numbers")
+
+    def test_a_saved_board_of_more_than_400_names_is_not_read(self):
+        data = json.loads(ran("case", "1")[1])
+        many = [f"Q{chr(97 + at // 26)}{chr(97 + at % 26)}x" for at in range(401)]
+        big = self.write("big.json", json.dumps(dict(data, names=many, shape=[1, 1, 401, 1])))
+        for command in ("check", "show"):
+            self.refused([command, big], 1, f"{big}: the command reads a board of at most 400 names, and this one holds 401")
+        # 400 names are read, and load says what is wrong with them
+        edge = self.write("edge.json", json.dumps(dict(data, names=many[:400])))
+        self.refused(["check", edge], 1, f"{edge}: shape (2, 2, 12, 4) needs 192 names, got 400")
+        # what is not a JSON object with a list of names is left for load to refuse
+        for name, text, says in (("not-json.json", "{", "a saved case must be JSON"), ("a-list.json", "[]", "a saved case must be a JSON object"),
+                                 ("names-text.json", '{"names": "' + "x" * 500 + '"}', "a saved case must hold 'format'")):
+            self.refused(["check", self.write(name, text)], 1, f"{self.where / name}: {says}")
+
+    def test_what_a_message_quotes_is_cut_short(self):
+        # What a message quotes of the command line or a file is cut to 60 characters, a path to 200, and the words of
+        # the package passed on to 200, each then "...": so no message comes back holding a huge value whole
+        long = "x" * 5000
+        far = self.where / ("f" * 240 + ".json")
+        rows = [(["case", long], 2, "argument SEED: must be a whole number, written in the digits 0 to 9, got '" + "x" * 59 + "..."),
+                (["case", "1", "--clues", long], 2, "argument --clues: must be a whole number, written in the digits 0 to 9, got '" + "x" * 59 + "..."),
+                (["case", "1", long], 2, "unrecognized arguments: " + "x" * 176 + "..."),
+                (["case", "0" + "1" * 4299], 2, "argument SEED: a whole number is written without a leading 0, got '0" + "1" * 58 + "..."),
+                (["case", "1", "--place", long], 1, "place: "),
+                (["check", str(far)], 1, f"cannot read {str(far)[:200]}...: No such file or directory"),
+                (["case", "1", "-o", str(self.where / "none" / ("f" * 240))], 1, f"cannot write {str(self.where / 'none' / ('f' * 240))[:200]}...: ")]
+        for argv, code, start in rows:
+            with self.subTest(argv=[part[:20] for part in argv]):
+                err = self.refused(argv, code, start)
+                self.assertLessEqual(len(err), 520, err[:100])
+                self.assertIn("...", err)
+        # a riddle table's own words, which quote it, are cut to 200
+        junk = self.write("junk-table.json", json.dumps({"Amos": [{"riddle": "the one who rings the bell", "level": long}]}))
+        err = self.refused(["case", "1", "--riddle-table", junk], 1, "junk-table.json: ")
+        self.assertLessEqual(len(err), 220)
+        # a seed is quoted to 60 digits, in check's own lines
+        huge = 10 ** 100
+        path = self.write("huge-seed.json", casefile.save(dataclasses.replace(
+            casefile.load(ran("case", "1")[1]), case=dataclasses.replace(casefile.load(ran("case", "1")[1]).case, seed=huge))))
+        self.refused(["check", path], 1, f"{path}: proved, but seed {str(huge)[:60]}... rebuilds it as another case")
+
+
 class Show(Made):
     """`wrong-person show FILE` prints a saved case to solve by hand: the premise, the rules, the clues and the board."""
 

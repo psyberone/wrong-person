@@ -155,7 +155,8 @@ keep off it (`--include`, `--exclude`), the killer or the killer's first letter
 (`--riddle-table`, `--name-pool`). `check` proves a saved case and, when the
 riddle and name files are the ones it was made from, makes it again and
 compares. `show` prints it to solve: the premise, the rules, the clues and the
-board, never the answer. `wrong-person --help` lists everything.
+board, never the answer. The command reads at most 1 MiB of any file and builds
+or reads a board of at most 400 names. `wrong-person --help` lists everything.
 
 ## Tests
 

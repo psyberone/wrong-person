@@ -16,9 +16,12 @@ when the package refuses what it was given, and 2 when the command line cannot b
 import argparse
 import importlib.resources
 import inspect
+import json
+import math
 import os
 import re
 import sys
+import tempfile
 
 from . import builder, casefile, clues, wording
 
@@ -28,11 +31,26 @@ _DEFAULTS = {name: part.default for name, part in inspect.signature(clues.make_c
              if name in casefile.OPTIONS}
 _NUMBER = re.compile(r"-?[0-9]+")
 _MOST_DIGITS = 4300             # the longest whole number every supported Python turns into text and back by default
+_MOST_BYTES = 1 << 20           # the most the command reads of a file: 1 MiB; the shipped files are under 6 KB
+_MOST_NAMES = 400               # the largest board the command builds or reads: about twice a chapter's 192 names
+_QUOTED = 60                    # the most of a value given that a message quotes, before "..."
+_PATH = 200                     # the most of a path that a message names, before "..."
+_PASSED = 200                   # the most of a message from the package, or from argparse, passed on, before "..."
 
 
 def _kind(given):
     """The name of what came, for a message: its type's name, never the value."""
     return type(given).__name__
+
+
+def _cut(text, most):
+    """`text`, cut to its first `most` characters and "..." when it is longer."""
+    return text if len(text) <= most else text[:most] + "..."
+
+
+def _named(path):
+    """A path as a message names it, cut to _PATH characters."""
+    return _cut(path, _PATH)
 
 
 class _CommandLine(Exception):
@@ -43,7 +61,7 @@ class _Parser(argparse.ArgumentParser):
     """A parser whose error is one line, made by main, in place of argparse's usage and its own exit."""
 
     def error(self, message):
-        raise _CommandLine(message)
+        raise _CommandLine(_cut(message, _PASSED))
 
 
 def _whole(most):
@@ -51,12 +69,12 @@ def _whole(most):
     negative number is taken, so the package refuses it in its own words."""
     def whole(text):
         if not _NUMBER.fullmatch(text):
-            raise argparse.ArgumentTypeError(f"must be a whole number, written in the digits 0 to 9, got {text!r}")
+            raise argparse.ArgumentTypeError(f"must be a whole number, written in the digits 0 to 9, got {_cut(repr(text), _QUOTED)}")
         digits = text.lstrip("-")
         if len(digits) > most:
             raise argparse.ArgumentTypeError(f"must be at most {most} digits long, got {len(digits)}")
         if len(digits) > 1 and digits.startswith("0"):
-            raise argparse.ArgumentTypeError(f"a whole number is written without a leading 0, got {text!r}")
+            raise argparse.ArgumentTypeError(f"a whole number is written without a leading 0, got {_cut(repr(text), _QUOTED)}")
         return int(digits) * (-1 if text.startswith("-") else 1)
     return whole
 
@@ -98,27 +116,62 @@ def _why(error):
 
 
 def _read(path):
-    """A file's bytes, or a ValueError that names it."""
+    """A file's bytes, at most _MOST_BYTES of them, or a ValueError that names it. At most one byte more is read, so an
+    endless file is refused as soon as a long one is."""
     try:
         with open(path, "rb") as file:
-            return file.read()
+            data = file.read(_MOST_BYTES + 1)
     except (OSError, ValueError) as error:          # ValueError: a path holding a null character
-        raise ValueError(f"cannot read {path}: {_why(error)}") from error
+        raise ValueError(f"cannot read {_named(path)}: {_why(error)}") from error
+    if len(data) > _MOST_BYTES:
+        raise ValueError(f"{_named(path)} is longer than 1 MiB ({_MOST_BYTES} bytes), the most the command reads")
+    return data
 
 
-def _digests(table, pool):
-    """The digests of the riddle table and the name pool, as Saved.tables holds them, of the files at the paths given or
-    of the files shipped in the package."""
+def _files(args):
+    """The riddle table and the name pool, as (path, bytes): the files the command line names, each read once and
+    nested at most as deep as a saved case may be, or the shipped ones, with None as the path."""
     shipped = importlib.resources.files("wrong_person")
-    table_bytes = shipped.joinpath("riddles.json").read_bytes() if table is None else _read(table)
-    pool_bytes = shipped.joinpath("names.json").read_bytes() if pool is None else _read(pool)
-    return ("riddles", casefile.digest(table_bytes)), ("names", casefile.digest(pool_bytes))
+    files = []
+    for path, name in ((args.table, "riddles.json"), (args.pool, "names.json")):
+        if path is None:
+            files.append((None, shipped.joinpath(name).read_bytes()))
+        else:
+            data = _read(path)
+            casefile._nesting(data, _named(path))
+            files.append((path, data))
+    return tuple(files)
 
 
-def _made(args, seed, made_with):
-    """The case make_case makes from the files the command line names, or the shipped ones."""
-    names = None if args.pool is None else list(builder.load_names(args.pool))     # None: make_case reads the shipped one
-    return clues.make_case(wording.load_riddles(args.table), seed, **dict(made_with), names=names)
+def _digests(files):
+    """The digests of the riddle table and the name pool, as Saved.tables holds them, of the bytes read."""
+    return tuple((key, casefile.digest(data)) for key, (_, data) in zip(casefile.TABLES, files))
+
+
+def _made(files, seed, made_with):
+    """The case make_case makes from the riddle table and the name pool read, or the shipped ones. A file named is
+    loaded from the very bytes that were read and digested: they are written to a folder of the command's own, under
+    the file's own name, so the loader's words name it as they would."""
+    (table, table_data), (pool, pool_data) = files
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            riddles = wording.load_riddles(_copied(folder, "table", table, table_data))
+            names = None if pool is None else list(builder.load_names(_copied(folder, "pool", pool, pool_data)))
+        return clues.make_case(riddles, seed, **dict(made_with), names=names)       # names None: the shipped pool
+    except ValueError as error:                 # in the package's words, which quote what was given whole: cut short
+        raise ValueError(_cut(str(error), _PASSED)) from error
+
+
+def _copied(folder, kind, path, data):
+    """`data` written to a file of `folder` named as `path` is, in a folder of its own for `kind` -> its path; or None
+    for a shipped file."""
+    if path is None:
+        return None
+    os.mkdir(os.path.join(folder, kind))
+    copy = os.path.join(folder, kind, os.path.basename(path))
+    with open(copy, "xb") as file:
+        file.write(data)
+    return copy
 
 
 def _write_new(path, data):
@@ -127,22 +180,25 @@ def _write_new(path, data):
     try:
         file = open(path, "xb")
     except FileExistsError as error:
-        raise ValueError(f"{path} is there already, and -o writes only a new file") from error
+        raise ValueError(f"{_named(path)} is there already, and -o writes only a new file") from error
     except (OSError, ValueError) as error:
-        raise ValueError(f"cannot write {path}: {_why(error)}") from error
+        raise ValueError(f"cannot write {_named(path)}: {_why(error)}") from error
     try:
         with file:
             file.write(data)
     except OSError as error:
         os.remove(path)
-        raise ValueError(f"cannot write {path}: {_why(error)}; nothing was left there") from error
+        raise ValueError(f"cannot write {_named(path)}: {_why(error)}; nothing was left there") from error
 
 
 def _case(args):
-    tables = _digests(args.table, args.pool)
+    if all(part > 0 for part in args.shape) and math.prod(args.shape) > _MOST_NAMES:     # else make_case's to refuse
+        raise ValueError(f"--shape asks for a board of {math.prod(args.shape)} names, and the command builds at most "
+                         f"{_MOST_NAMES}")
+    files = _files(args)
     made_with = tuple((key, tuple(value) if isinstance(value, list) else value)
                       for key, value in ((key, getattr(args, key)) for key in casefile.OPTIONS))
-    saved = casefile.Saved(_made(args, args.seed, made_with), made_with, tables)
+    saved = casefile.Saved(_made(files, args.seed, made_with), made_with, _digests(files))
     text = casefile.save(saved)
     if casefile.load(text) != saved:            # the proof runs on the very text that is written (#9)
         raise ValueError("the saved text did not read back as the case that was made, so it was not written")
@@ -152,31 +208,47 @@ def _case(args):
         _write_new(args.out, text.encode("ascii"))
 
 
+def _board_size(data):
+    """How many names the board of a saved case's bytes holds, or 0 when they are not a JSON object with a list of
+    names, which load refuses in its own words."""
+    try:
+        names = json.loads(data).get("names")
+    except (ValueError, AttributeError):
+        return 0
+    return len(names) if isinstance(names, list) else 0
+
+
 def _loaded(path):
-    """The saved case in the file at `path`, read back and proved, or a ValueError that names the file."""
+    """The saved case in the file at `path`, read back and proved, or a ValueError that names the file. A board of more
+    than _MOST_NAMES names is refused before it is proved, as the proof's time grows with the board."""
     data = _read(path)
     try:
+        casefile._nesting(data, "a saved case")
+        size = _board_size(data)
+        if size > _MOST_NAMES:
+            raise ValueError(f"the command reads a board of at most {_MOST_NAMES} names, and this one holds {size}")
         return casefile.load(data)
     except ValueError as error:
-        raise ValueError(f"{path}: {error}") from error
+        raise ValueError(f"{_named(path)}: {error}") from error
 
 
 def _check(args):
     saved = _loaded(args.file)
-    seed = saved.case.seed
-    differ = [what for what, (key, digest), made in zip(("the riddle table", "the name pool"), _digests(args.table, args.pool),
+    file, seed = _named(args.file), _cut(str(saved.case.seed), _QUOTED)
+    files = _files(args)
+    differ = [what for what, (key, digest), made in zip(("the riddle table", "the name pool"), _digests(files),
                                                          saved.tables) if (key, digest) != made]
     if differ:
         told = (f"{differ[0]} differs from the one" if len(differ) == 1
                 else f"{' and '.join(differ)} differ from the ones")
-        return f"{args.file}: proved; not rebuilt: {told} this case was made from"
+        return f"{file}: proved; not rebuilt: {told} this case was made from"
     try:
-        again = _made(args, seed, saved.made_with)
+        again = _made(files, saved.case.seed, saved.made_with)
     except ValueError as error:
-        raise ValueError(f"{args.file}: proved, but it cannot be rebuilt: {error}") from error
+        raise ValueError(f"{file}: proved, but it cannot be rebuilt: {error}") from error
     if again != saved.case:
-        raise ValueError(f"{args.file}: proved, but seed {seed} rebuilds it as another case")
-    return f"{args.file}: proved, and rebuilt the same from seed {seed}"
+        raise ValueError(f"{file}: proved, but seed {seed} rebuilds it as another case")
+    return f"{file}: proved, and rebuilt the same from seed {seed}"
 
 
 def _sheet(path):

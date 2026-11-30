@@ -6,6 +6,7 @@ import dataclasses
 import functools
 import hashlib
 import json
+import time
 import unittest
 
 from wrong_person import casefile, clues, engine, wording
@@ -173,6 +174,8 @@ REFUSED = [
     ("nested 33 deep in objects", raw('{"a": ' * 33 + "1" + "}" * 33), "a saved case may be nested at most 32 deep"),
     ("nested 33 deep as bytes", raw(b"[" * 33 + b"]" * 33), "a saved case may be nested at most 32 deep"),
     ("nested 32 deep", raw("[" * 32 + "]" * 32), "a saved case must be a JSON object, got a list"),
+    ("forty lists side by side, two deep", raw("[" + "[], " * 40 + "{}]"), "a saved case must be a JSON object, got a list"),
+    ("an escape in a string, then nested 33 deep", raw('["\\n", ' + "[" * 32 + "]" * 32 + "]"), "a saved case may be nested at most 32 deep"),
     ("nested 32 deep, and a string holding more", raw("[" * 31 + '"[[\\"[[[\\\\[["' + "]" * 31),
      "a saved case must be a JSON object, got a list"),
     ("not an object", raw("[1, 2]"), "a saved case must be a JSON object, got a list"),
@@ -265,6 +268,29 @@ class Refusals(unittest.TestCase):
         text = "the light [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[ {{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{ \\\"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[["
         edit = set_to("riddles", 0, 1, "text", text)
         self.assertEqual(casefile.load(edited(edit)).case.riddles[0], ("Amber", wording.Riddle(text)))
+
+    def test_nesting_is_counted_in_one_pass(self):
+        # The worst texts for a count that starts again at each quote: a string of escaped quotes that never ends, and
+        # one of backslashes. 64 KiB of the first took 8.6 seconds when the count started again at each quote; read in
+        # one pass, each takes milliseconds. The bound is far from both, so the test does not hang on the machine.
+        size = 1 << 16
+        for label, text in (("escaped quotes", b'"' + b'\\"' * (size // 2)), ("backslashes", b'"' + b"\\" * size),
+                            ("escaped quotes, then brackets", b"[" * 32 + b'"' + b'\\"' * (size // 2))):
+            with self.subTest(label):
+                began = time.perf_counter()
+                with self.assertRaises(ValueError) as refused:
+                    casefile.load(text)
+                self.assertLess(time.perf_counter() - began, 1.0)
+                self.assertTrue(str(refused.exception).startswith("a saved case must be JSON: "), str(refused.exception)[:80])
+
+    def test_keys_written_twice_are_found_in_one_pass(self):
+        # An object of many keys: a count that looked through every key for each key took seconds here
+        many = "{" + ", ".join(f'"k{at}": 0' for at in range(1 << 15)) + ', "k7": 1}'
+        began = time.perf_counter()
+        with self.assertRaises(ValueError) as refused:
+            casefile.load(many)
+        self.assertLess(time.perf_counter() - began, 1.0)
+        self.assertEqual(str(refused.exception), "a saved case holds each key once in each object, got 'k7' twice")
 
     def test_a_name_must_be_spelled_as_on_the_board(self):
         # The proof matches names in capitals; the saved form is this package's own, so load holds each name to the

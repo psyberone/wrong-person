@@ -113,7 +113,12 @@ Comes in, from the program that calls it:
   digest: `casefile.digest`;
 - a command line, as a list of text: `cli.main`, which makes a case and saves
   it, checks a saved case, or shows one to solve, reading the files the command
-  line names;
+  line names. It reads each file once and at most 1 MiB of it, refuses one
+  nested more than 32 deep, and builds or reads a board of at most 400 names.
+  Those limits are the command's: the library takes a board of any size, and
+  the time to make or prove a case grows about with the square of the board, so
+  a program that hands `clues.make_case`, `clues.prove` or `casefile.load` a
+  large board waits on it;
 - a name to hold to the name rule, and text to take the accents off:
   `wording.name_problem` and `wording.fold`; and two names to compare:
   `builder.near_twins`;

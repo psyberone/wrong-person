@@ -11,6 +11,7 @@ space, it holds ASCII only (an accent is written as a \\u escape, so the bytes d
 the system's encoding), and it ends with one newline. Reading is strict, as the form is this
 package's own, and nothing is handed back that clues.prove has not passed on what was read.
 """
+import collections
 import dataclasses
 import hashlib
 import json
@@ -29,10 +30,7 @@ _DIGEST = re.compile(r"[0-9a-f]{64}")
 _DEEPEST = 32           # a saved case is four deep; JSON nested deeper than this is refused before it is parsed
 _QUOTED = 60            # the most of a value read that a message quotes, before "..."
 _PASSED = 200           # the most of a message from the engine or the proof that is passed on, before "..."
-# A JSON string, its escapes and all, and a bracket or brace: in UTF-8, a quote or a backslash is never part of
-# another character, so the bytes can be counted as they are
-_STRING = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"', re.DOTALL)
-_BRACKET = re.compile(rb"[][{}]")
+_QUOTE, _BACKSLASH, _OPENING, _CLOSING = ord('"'), ord("\\"), (ord("["), ord("{")), (ord("]"), ord("}"))
 
 
 @dataclass(frozen=True)
@@ -63,11 +61,25 @@ def _quoted(value):
 def _nesting(data, what):
     """JSON bytes are nested at most _DEEPEST deep, counting brackets and braces outside its strings, or a ValueError
     for `what` that says the limit. Counted before JSON is parsed, so the refusal is the same on every stack."""
-    depth = 0
-    for bracket in _BRACKET.findall(_STRING.sub(b"", data)):
-        depth += 1 if bracket in b"[{" else -1
-        if depth > _DEEPEST:
-            raise ValueError(f"{what} may be nested at most {_DEEPEST} deep, and this is nested deeper")
+    # One pass over the bytes, each looked at once. In UTF-8 a quote, a backslash, a bracket or a brace is never part
+    # of another character, so the bytes can be read as they are.
+    depth, inside, escaped = 0, False, False
+    for byte in data:
+        if inside:
+            if escaped:
+                escaped = False
+            elif byte == _BACKSLASH:
+                escaped = True
+            elif byte == _QUOTE:
+                inside = False
+        elif byte == _QUOTE:
+            inside = True
+        elif byte in _OPENING:
+            depth += 1
+            if depth > _DEEPEST:
+                raise ValueError(f"{what} may be nested at most {_DEEPEST} deep, and this is nested deeper")
+        elif byte in _CLOSING:
+            depth -= 1
 
 
 def _json_kind(value):
@@ -224,8 +236,8 @@ def _read(text):
     twice = []
 
     def remember(pairs):
-        keys = [key for key, _ in pairs]
-        twice.extend(key for key in keys if keys.count(key) > 1)        # JSON would keep the last and say nothing
+        counts = collections.Counter(key for key, _ in pairs)          # counted in one pass: JSON would keep the last
+        twice.extend(key for key, _ in pairs if counts[key] > 1)        # and say nothing
         return dict(pairs)
 
     try:
