@@ -153,6 +153,11 @@ class Made(unittest.TestCase):
         cls.pool.write_text(json.dumps({"names": names}), encoding="utf-8")
         cls.pool_names = set(names)
 
+    @property
+    def small_case(self):
+        """`case` on the small table and board: the command line of the tests that need a case, not the shipped one."""
+        return ["case", "0", "--riddle-table", str(self.table), "--shape", *SMALL_SHAPE]
+
     def write(self, name, text):
         """A saved case written to a file of the class's folder -> its path, as text."""
         path = self.where / name
@@ -278,10 +283,10 @@ class Case(Made):
     def test_o_never_writes_over_what_is_there(self):
         there = self.where / "there.json"
         there.write_bytes(b"kept")
-        self.refused(["case", "1", "-o", str(there)], 1, f"{there} is there already")
+        self.refused([*self.small_case, "-o", str(there)], 1, f"{there} is there already")
         self.assertEqual(there.read_bytes(), b"kept")
-        self.refused(["case", "1", "-o", str(self.where)], 1, f"{self.where} is there already")
-        self.refused(["case", "1", "-o", str(self.where / "none" / "c.json")], 1,
+        self.refused([*self.small_case, "-o", str(self.where)], 1, f"{self.where} is there already")
+        self.refused([*self.small_case, "-o", str(self.where / "none" / "c.json")], 1,
                      f"cannot write {self.where / 'none' / 'c.json'}: No such file or directory\n")
 
     def test_a_write_that_fails_leaves_no_file(self):
@@ -852,14 +857,14 @@ class Writes(Made):
 
     def test_o_writes_through_a_file_of_its_own_and_leaves_nothing_else(self):
         out = self.where / "whole.json"
-        self.assertEqual(run(["case", "1", "-o", str(out)]), (0, "", ""))
-        self.assertEqual(out.read_bytes(), ran("case", "1")[1].encode("ascii"))
+        self.assertEqual(run([*self.small_case, "-o", str(out)]), (0, "", ""))
+        self.assertEqual(out.read_bytes(), ran(*self.small_case)[1].encode("ascii"))
         self.assertEqual(self.leftovers(), [])
         # the file of its own is named by 16 hex digits, in the folder of the file to write
         linked = []
         real = os.link
         with mock.patch.object(os, "link", side_effect=lambda own, path: linked.append(own) or real(own, path)):
-            self.assertEqual(run(["case", "1", "-o", str(self.where / "named.json")]), (0, "", ""))
+            self.assertEqual(run([*self.small_case, "-o", str(self.where / "named.json")]), (0, "", ""))
         self.assertRegex(linked[0], "^" + re.escape(str(self.where)) + r"/\.wrong-person-[0-9a-f]{16}\.part$")
         # its mode is what the system's umask makes of a new file, as open would give it
         mask = os.umask(0)
@@ -867,6 +872,7 @@ class Writes(Made):
         self.assertEqual(out.stat().st_mode & 0o777, 0o666 & ~mask)
 
     def test_an_interrupted_write_leaves_no_file(self):
+        # the shipped case: open is stood in for here, and the small table is read with open
         out = self.where / "stopped.json"
         real = open
 
@@ -899,14 +905,14 @@ class Writes(Made):
             Path(target).write_bytes(b"theirs")
             return real(source, target)
         with mock.patch.object(cli.os, "link", taken_first):
-            self.refused(["case", "1", "-o", str(out)], 1, f"{out} is there already, and -o writes only a new file")
+            self.refused([*self.small_case, "-o", str(out)], 1, f"{out} is there already, and -o writes only a new file")
         self.assertEqual(out.read_bytes(), b"theirs")
         self.assertEqual(self.leftovers(), [])
 
     def test_a_link_that_fails_leaves_nothing(self):
         out = self.where / "unlinked.json"
         with mock.patch.object(cli.os, "link", side_effect=OSError(errno.EMLINK, "Too many links")):
-            self.refused(["case", "1", "-o", str(out)], 1, f"cannot write {out}: Too many links; nothing was left there")
+            self.refused([*self.small_case, "-o", str(out)], 1, f"cannot write {out}: Too many links; nothing was left there")
         self.assertFalse(out.exists())
         self.assertEqual(self.leftovers(), [])
 
@@ -917,8 +923,8 @@ class Writes(Made):
             with self.subTest(errno=errno.errorcode[number]):
                 out = self.where / f"no-links-{number}.json"
                 with mock.patch.object(cli.os, "link", side_effect=OSError(number, os.strerror(number))):
-                    self.assertEqual(run(["case", "1", "-o", str(out)]), (0, "", ""))
-                self.assertEqual(out.read_bytes(), ran("case", "1")[1].encode("ascii"))
+                    self.assertEqual(run([*self.small_case, "-o", str(out)]), (0, "", ""))
+                self.assertEqual(out.read_bytes(), ran(*self.small_case)[1].encode("ascii"))
                 self.assertEqual(out.stat().st_mode & 0o777, 0o666 & ~mask)
                 self.assertEqual(self.leftovers(), [])
         self.assertEqual(cli._NO_LINKS, {errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP})
@@ -930,7 +936,7 @@ class Writes(Made):
             Path(target).write_bytes(b"theirs")
             raise OSError(errno.ENOTSUP, "Operation not supported")
         with mock.patch.object(cli.os, "link", taken_first):
-            self.refused(["case", "1", "-o", str(out)], 1, f"{out} is there already, and -o writes only a new file")
+            self.refused([*self.small_case, "-o", str(out)], 1, f"{out} is there already, and -o writes only a new file")
         self.assertEqual(out.read_bytes(), b"theirs")
         self.assertEqual(self.leftovers(), [])
 
@@ -939,7 +945,7 @@ class Writes(Made):
         out = self.where / "kept-part.json"
         refused = PermissionError(errno.EACCES, "Permission denied")
         with mock.patch.object(cli.os, "remove", side_effect=refused):
-            self.assertEqual(run(["case", "1", "-o", str(out)]), (0, "", ""))
+            self.assertEqual(run([*self.small_case, "-o", str(out)]), (0, "", ""))
         for part in self.leftovers():
             (self.where / part).unlink()
         full = OSError(errno.ENOSPC, "No space left on device")
@@ -949,6 +955,7 @@ class Writes(Made):
         self.assertIs(raised.exception, full)
 
     def test_with_no_hard_links_a_write_that_does_not_end_leaves_no_file(self):
+        # the shipped case: open is stood in for here, and the small table is read with open
         real = open
         for stop, says in ((KeyboardInterrupt(), None), (OSError(errno.ENOSPC, "No space left on device"),
                                                          "No space left on device; nothing was left there")):
@@ -985,20 +992,20 @@ class Writes(Made):
                 self.assertEqual(self.leftovers(), [])
 
     def test_o_must_name_a_file(self):
-        self.refused(["case", "1", "-o", ""], 1, "-o must name a file, and it names none")
+        self.refused([*self.small_case, "-o", ""], 1, "-o must name a file, and it names none")
         self.assertEqual(self.leftovers(), [])
 
     def test_standard_output_that_is_closed(self):
-        path = self.write("closed.json", ran("case", "1")[1])
-        for argv in (["case", "1"], ["check", path], ["show", path], ["--help"]):
+        path = self.write("closed.json", ran(*self.small_case)[1])
+        for argv in (self.small_case, ["check", path], ["show", path], ["--help"]):
             with self.subTest(argv=argv[0]):
                 err = io.StringIO()
                 self.assertEqual(run_on(None, err, argv), 1)
                 self.assertEqual(err.getvalue(), "wrong-person: cannot write to standard output: it is closed\n")
 
     def test_standard_output_on_a_full_device(self):
-        path = self.write("full-out.json", ran("case", "1")[1])
-        for argv in (["case", "1"], ["check", path], ["show", path], ["case", "--help"]):
+        path = self.write("full-out.json", ran(*self.small_case)[1])
+        for argv in (self.small_case, ["check", path], ["show", path], ["case", "--help"]):
             for on in ("write", "flush"):
                 with self.subTest(argv=argv[0], on=on):
                     err = io.StringIO()
@@ -1006,8 +1013,8 @@ class Writes(Made):
                     self.assertEqual(err.getvalue(), "wrong-person: cannot write to standard output: No space left on device\n")
 
     def test_standard_output_on_a_broken_pipe_is_told_and_then_points_at_nothing(self):
-        path = self.write("piped.json", ran("case", "1")[1])
-        for argv in (["case", "1"], ["check", path], ["show", path], ["--help"]):
+        path = self.write("piped.json", ran(*self.small_case)[1])
+        for argv in (self.small_case, ["check", path], ["show", path], ["--help"]):
             with self.subTest(argv=argv[0]):
                 reading, writing = os.pipe()
                 os.close(reading)
@@ -1026,7 +1033,7 @@ class Writes(Made):
             with self.subTest(stderr=type(stderr).__name__):
                 self.assertEqual(run_on(io.StringIO(), stderr, ["case"]), 2)
                 self.assertEqual(run_on(io.StringIO(), stderr, ["case", "-1"]), 1)
-                self.assertEqual(run_on(None, stderr, ["case", "1"]), 1)
+                self.assertEqual(run_on(None, stderr, self.small_case), 1)
         reading, writing = os.pipe()
         os.close(reading)
         with open(writing, "w", encoding="ascii") as err:
