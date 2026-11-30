@@ -638,34 +638,36 @@ class MakeCase(unittest.TestCase):
                 self.assertEqual(str(refused.exception), words)
 
     def test_every_way_to_no_case_says_what_was_tried(self):
-        # the words name the boards really built: all of them, some (the others' draws falling short), or none, and then
-        # the last short draw's own count, whichever draw that was
-        real = builder.build_board
+        # the words name the boards really built: all of them, all but one, some (the others' draws falling short), or
+        # none, and then the last short draw's own count, whichever draw that was. Two boards are built for real, once
+        # each, and handed out again, so the test is quick under mutmut and in an ordinary run alike
+        small = builder.build_board(shipped_table(), 0, shape=(1, 1, 2, 4))
+        quota = builder.build_board(shipped_table(), 0, shape=(1, 2, 6, 4))
 
-        def short(seed, found):
-            return ValueError(f"seed {seed}'s draw found only {found} of the 6 people needed from the riddle table for US "
-                              "at easy who can share a board; another seed may build one")
-
-        def falls_short(every):
+        def falls_short(setup, shorts):
             calls = []
 
             def stand_in(table, seed, **options):
                 calls.append(seed)
-                if len(calls) % every == 0:
-                    return real(table, seed, **options)
-                raise short(seed, len(calls) % 6)
+                if len(calls) not in shorts:
+                    return setup
+                raise ValueError(f"seed {seed}'s draw found only {len(calls) % 6} of the 6 people needed from the riddle "
+                                 "table for US at easy who can share a board; another seed may build one")
             return stand_in
         nothing = mock.patch.object(clues, "_walk", lambda *args, **options: None)
-        for every, words in ((1, "seed 2: no case was found on 30 boards with 200 walks on each"),
-                             (3, "seed 2: no case was found on 10 boards with 200 walks on each, and the draws for the "
-                                 "other 20 found too few people from the riddle table who can share a board"),
-                             (31, "seed 2: on all 30 boards the riddle table gave too few people who can share a board, "
-                                  "and no board was built; the last draw found only 0 of the 6 people needed from the "
-                                  "riddle table for US at easy who can share a board")):
-            with mock.patch.object(builder, "build_board", falls_short(every)), nothing:
+        for shorts, words in (((), "seed 2: no case was found on 30 boards with 200 walks on each"),
+                              ((7,), "seed 2: no case was found on 29 boards with 200 walks on each, and the draws for the "
+                                     "other 1 found too few people from the riddle table who can share a board"),
+                              ({n for n in range(1, 31) if n % 3}, "seed 2: no case was found on 10 boards with 200 walks "
+                               "on each, and the draws for the other 20 found too few people from the riddle table who can "
+                               "share a board"),
+                              (range(1, 31), "seed 2: on all 30 boards the riddle table gave too few people who can share "
+                               "a board, and no board was built; the last draw found only 0 of the 6 people needed from the "
+                               "riddle table for US at easy who can share a board")):
+            with mock.patch.object(builder, "build_board", falls_short(small, set(shorts))), nothing:
                 self.refused(words, shipped_table(), 2)
         # a quota no board can meet is told on the first board built, however many draws fell short before it
-        with mock.patch.object(builder, "build_board", falls_short(4)):
+        with mock.patch.object(builder, "build_board", falls_short(quota, {1, 2, 3})):
             self.refused("riddles asks for at least 6 riddle clues, and a board names 5 people a clue may be about",
                          shipped_table(), 1, clues=7, riddles=(6, 6), shape=(1, 2, 6, 4))
 

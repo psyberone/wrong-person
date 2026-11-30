@@ -2371,4 +2371,7 @@ FAULTS = [
     ("E658 [u11r] no board built is told only when every board was built",
      CM + "test_a_board_whose_draw_falls_short_is_passed_over",
      [(C, "    if not built:\n", "    if built == BOARDS:\n")]),
+    ("E659 [u11r] the draws that fell short go untold when only one did",
+     CM + "test_every_way_to_no_case_says_what_was_tried",
+     [(C, "    short = \"\" if built == BOARDS else", "    short = \"\" if built >= BOARDS - 1 else")]),
 ]
