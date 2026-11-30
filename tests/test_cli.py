@@ -487,6 +487,60 @@ class Check(Made):
 
 
 
+class Rebuild(Made):
+    """check's rebuild: every option made_with holds is handed to make_case again, and the whole case is compared (#10).
+    Each case is the one a test of `case` makes, on the small table, so the cache pays for it once."""
+
+    def options(self):
+        """For each key of made_with, the options of a small case that give it a value other than make_case's own."""
+        first, second = [name for name in self.small().case.board.names if name not in SMALL_TABLE][:2]
+        return {"clues": ("--clues", "4"), "riddles": ("--riddle-clues", "2", "2"), "place": ("--place", "GB"),
+                "level": ("--level", "medium"), "include": ("--include", "Quentin", "--include", "Rosalind"),
+                "exclude": ("--exclude", first, "--exclude", second), "killer": ("--killer", "Quentin"),
+                "killer_initial": ("--killer-initial", "Q")}
+
+    def test_each_option_is_rebuilt_as_it_was_given(self):
+        self.assertEqual(set(self.options()) | {"shape"}, set(casefile.OPTIONS))
+        rows = [(key, ran("case", "0", "--riddle-table", str(self.table), "--shape", *SMALL_SHAPE, *options)[1])
+                for key, options in self.options().items()]
+        rows.append(("shape", ran("case", "0", "--riddle-table", str(self.table), "--shape", "1", "1", "6", "4")[1]))
+        for key, text in rows:
+            with self.subTest(option=key):
+                saved = casefile.load(text)
+                self.assertNotEqual(dict(saved.made_with)[key], dict(DEFAULTS)[key])
+                self.assertNotEqual(saved.case, self.small().case)      # the option was used, not only written down
+                path = self.write(f"rebuild-{key}.json", text)
+                self.assertEqual(run(["check", path, "--riddle-table", str(self.table)]),
+                                 (0, f"{path}: proved, and rebuilt the same from seed 0\n", ""))
+
+    def test_the_whole_case_is_compared(self):
+        saved = self.small()
+        case = saved.case
+        path = self.write("whole.json", casefile.save(saved))
+        other = self.small(seed="1").case
+        changes = {"board": other.board, "rules": case.rules[::-1], "killer": "Nobody", "victim": "Nobody",
+                   "decoy": "Nobody", "riddles": case.riddles[::-1], "seed": case.seed + 1}
+        self.assertEqual(set(changes), {field.name for field in dataclasses.fields(clues.Case)})
+        for field, value in changes.items():
+            with self.subTest(field=field):
+                with mock.patch.object(cli, "_made", return_value=dataclasses.replace(case, **{field: value})):
+                    self.assertEqual(run(["check", path, "--riddle-table", str(self.table)]),
+                                     (1, "", f"wrong-person: {path}: proved, but seed 0 rebuilds it as another case\n"))
+
+    def test_each_limit_on_the_command_line_holds_at_its_edge(self):
+        small = ("--riddle-table", str(self.table), "--shape", *SMALL_SHAPE)
+        for seed in ("9" * 4300, "7", "0"):
+            with self.subTest(seed=seed[:5]):
+                code, out, err = ran("case", seed, *small)
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(casefile.load(out).case.seed, int(seed))
+        self.refused(["case", "9" * 4301, *small], 2, "argument SEED: must be at most 4300 digits long, got 4301")
+        self.refused(["case", "07", *small], 2, "argument SEED: a whole number is written without a leading 0, got '07'")
+        self.refused(["case", "-07", *small], 2, "argument SEED: a whole number is written without a leading 0, got '-07'")
+        self.refused(["case", "1", "--clues", "999999999"], 1, "clues must be a whole number from 3 to 9, got 999999999")
+        self.refused(["case", "1", "--clues", "1000000000"], 2, "argument --clues: must be at most 9 digits long, got 10")
+
+
 class Reads(Made):
     """What the command reads: each file a person names at most 1 MiB, read once and nested at most 32 deep, a board of
     at most 400 names, and what a message quotes of it all cut short (#10)."""
