@@ -8,15 +8,15 @@ left. The police, as usual, arrested somebody else.
 
 ## Computer made, proved solvable
 
-The generator, the part that puts puzzles together, is not built yet (see
-Status). The first two points below are the rules it is being built to. The
-part that does the proving, the rule engine, is here and tested.
+The generator, the part that puts puzzles together, now composes a case from a
+starting number and proves it before handing it over. Printing a case as a page
+is still to come (see Status). The first two points below are the rules it is
+built to.
 
-**Computer generated, not AI generated.** Every puzzle will be put together
-and checked by an ordinary computer program, the kind that follows fixed rules.
-No AI will write, pick or solve a puzzle, and none will be running when one is
-made. It will be repeatable: the same starting number will always give the same
-puzzle.
+**Computer generated, not AI generated.** Every puzzle is put together and
+checked by an ordinary computer program, the kind that follows fixed rules. No
+AI writes, picks or solves a puzzle, and none is running when one is made. It
+is repeatable: the same starting number always gives the same puzzle.
 
 **Proved solvable.** No puzzle may be printed until the program has proved it
 can be solved. It checks every name on the board against the clues, not a
@@ -41,10 +41,15 @@ Early. What is here, and tested:
   case has exactly one answer and no wasted clue;
 - the wording, which turns a rule into the sentence printed on the page;
 - a starter table of riddles, small pieces of trivia that stand in for a name
-  ("the singer of Thriller").
+  ("the singer of Thriller");
+- the board builder, which fills a board with names and picks the killer, the
+  victim and the person the police arrest;
+- the generator, which composes a case from a starting number: it picks the
+  clues, then proves the case with the rule engine and the wording before it
+  hands it over. The same number gives the same case on every Python the
+  package supports.
 
-Not built yet: the generator that composes cases, and the printable pages
-(sized for a 7 x 9.25 inch planner page).
+Not built yet: the printable pages (sized for a 7 x 9.25 inch planner page).
 
 The package needs Python 3.10 or newer and nothing outside the standard
 library.

@@ -74,7 +74,7 @@ ABOVE_EACH_CHECKOUT = [
     '        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]\n    steps:\n      - uses: ',
     "    name: coverage\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n    steps:\n      - uses: ",
     "    name: package\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n    steps:\n      - uses: ",
-    "    name: mutation\n    runs-on: ubuntu-24.04\n    timeout-minutes: 20\n    steps:\n      - uses: ",
+    "    name: mutation\n    runs-on: ubuntu-24.04\n    timeout-minutes: 30\n    steps:\n      - uses: ",
     "    name: private-words\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    steps:\n      - uses: ",
     "    name: faults\n    runs-on: ubuntu-24.04\n    timeout-minutes: 30\n    steps:\n      - uses: ",
 ]
@@ -888,7 +888,7 @@ FAULTS = [
      [(WF, "cp -R tests tools .github README.md", "cp -R tests tools README.md")]),
     ("X11 the jobs run on whatever Ubuntu is newest",
      "test_workflow.Workflow.test_it_holds_nothing_but_what_these_tests_read",
-     [(WF, "    runs-on: ubuntu-24.04\n    timeout-minutes: 20", "    runs-on: ubuntu-latest\n    timeout-minutes: 20")]),
+     [(WF, "    name: mutation\n    runs-on: ubuntu-24.04\n", "    name: mutation\n    runs-on: ubuntu-latest\n")]),
     ("X12 the page names a Python the tests do not run on",
      "test_workflow.Workflow.test_the_tests_run_on_every_python_the_pages_name",
      [(CO, "The tests pass on Python 3.10, 3.11,", "The tests pass on Python 3.9, 3.10, 3.11,")]),

@@ -18,7 +18,7 @@ import unittest.mock
 from pathlib import Path
 
 import wrong_person
-from wrong_person import builder
+from wrong_person import builder, clues
 from wrong_person import engine as e
 from wrong_person import wording
 
@@ -1758,7 +1758,10 @@ WAYS_IN = [
                           (1, "whole number", "killer must be a whole number", "type")]),
     ("case_to_json", e.case_to_json, [(BOARD, "none of these", "board must be an engine.Board", "type"),
                                       (CASE, "rules", "rules must be", "type")]),
-    ("case_from_json", e.case_from_json, [(e.case_to_json(BOARD, CASE), "text or bytes", "a saved case must be text", "type")]),
+    # A saved case written out here, so that nothing in the package is called while this file is imported
+    ("case_from_json", e.case_from_json, [(json.dumps({"shape": list(SHAPE), "names": NAMES, "rules": [
+        ["page", "begins", "L", False], ["next_to", "contains", "A", True], ["name", "begins", "A", False],
+        ["near", "begins", "HELP", True], ["name", "is", "Michael", False]]}), "text or bytes", "a saved case must be text", "type")]),
     # A path may be text or a path; None reads the shipped table.
     ("load_riddles", wording.load_riddles, [(None, "text or nothing", "a riddle table's path must be text or a path", "type")]),
     # A code that is not text is quoted, as test_a_wrong_code_is_refused pins it.
@@ -1786,11 +1789,32 @@ WAYS_IN = [
       (None, "text or nothing", "killer_initial must be one letter A to Z", "type"),
       (1, "whole number", "extras must be a whole number 0 or more", "type"),
       (None, "list or nothing", "names must be a list of names", "type")]),
+    ("candidates", clues.candidates, [(BOARD, "none of these", "board must be an engine.Board", "type"),
+                                      (["Ruth"], "list", "named people must be a list or a tuple", "value")]),
+    # The case of the worked example, with Ruth as its victim
+    ("prove", clues.prove, [(clues.Case(BOARD, tuple(CASE), "Maxwell", "Ruth", "Michael",
+                                        (("Ruth", wording.Riddle("the gleaner in the fields")), ("Michael", wording.Riddle(RIDDLE))), 0),
+                             "none of these", "case must be a clues.Case", "type")]),
+    # Each keyword of make_case in turn, on a small board so the good call is quick, with a riddle table made here, so that
+    # no file is read while this file is imported. A board option is refused as build_board refuses it.
+    ("make_case", lambda table, seed, count, riddles, shape, place, level, include, exclude, killer, killer_initial, names:
+        clues.make_case(table, seed, clues=count, riddles=riddles, shape=shape, place=place, level=level, include=include,
+                        exclude=exclude, killer=killer, killer_initial=killer_initial, names=names),
+     [({name: [wording.Riddle(f"the one who {does}")] for name, does in (("Cal", "sings"), ("Dee", "dances"), ("Eve", "paints"),
+                                                                        ("Fay", "sails"), ("Gus", "bakes"), ("Ivy", "climbs"))},
+       "map", "the riddle table must map", "type"), (1, "whole number", "seed must be a whole number", "type"),
+      (5, "whole number", "clues must be a whole number", "type"), ((1, 2), "none of these", "riddles must be a pair", "type"),
+      ((1, 2, 6, 4), "none of these", "shape must be four positive whole numbers", None),
+      ("US", "text", "place must be text", "type"), ("easy", "text", "level must be", "type"),
+      (["Ann"], "list", "include must be a list of names", "type"), (["Bob"], "list", "exclude must be a list of names", "type"),
+      (None, "text or nothing", "killer must be a name or None", "type"),
+      (None, "text or nothing", "killer_initial must be one letter A to Z", "type"),
+      (None, "list or nothing", "names must be a list of names", "type")]),
 ]
 # Public, and taking what they are given as the ways in made it: they check little (REVIEW.md).
 HELPERS = {"matches", "holds", "letters", "Board.index", "Board.cells"}
 # Records the package makes and hands out.
-RECORDS = {"Audit", "Riddle", "Setup"}
+RECORDS = {"Audit", "Riddle", "Setup", "Case"}
 # A riddle table in memory has its problems listed, not raised (REVIEW.md): test_a_table_of_the_wrong_kind_is_listed_not_raised.
 LISTED = {"check_riddles"}
 # Every module of the package, found in its folder, so a new module is held to a row for each public name without being listed.
@@ -1850,7 +1874,7 @@ class WrongKinds(unittest.TestCase):
 
     def test_every_public_name_has_a_row_or_is_a_helper(self):
         named = {label for label, _, _ in WAYS_IN} | HELPERS | RECORDS | LISTED
-        self.assertLessEqual({e, wording, builder}, set(MODULES))
+        self.assertLessEqual({e, wording, builder, clues}, set(MODULES))
         for module in MODULES:
             self.assertLessEqual(public_callables(module), named, module.__name__)
         self.assertEqual(public_callables(e), {"Audit", "Board", "Board.cells", "Board.index", "Rule", "Rule.from_list",
@@ -1859,6 +1883,7 @@ class WrongKinds(unittest.TestCase):
         self.assertEqual(public_callables(wording), {"Riddle", "arrest", "check_riddles", "counts_for", "letters", "load_riddles",
                                                      "riddles_for", "sentence", "name_problem", "fold"})
         self.assertEqual(public_callables(builder), {"load_names", "near_twins", "build_board", "Setup"})
+        self.assertEqual(public_callables(clues), {"candidates", "make_case", "prove", "Case"})
 
     def test_the_copies_mutmut_makes_are_not_ways_in(self):
         # mutmut, which the mutation job runs, puts each mutant of a function beside it, under a name with "__mutmut_" in it
