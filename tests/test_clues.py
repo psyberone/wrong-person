@@ -614,13 +614,19 @@ class MakeCase(unittest.TestCase):
         made = again(case)
         self.assertIs(clues.prove(made), made)
         # Ann, Anna, Anne and Anny are near-twins of each other: every draw finds at most four of the six people needed,
-        # so every board falls short, and the plain error names the caller's seed
+        # so no board is built and no walk runs, and the error says so, with the caller's seed and the last draw's count
         twins = {name: [wording.Riddle(f"the one known as person {at}")]
                  for at, name in enumerate(("Ann", "Anna", "Anne", "Anny", "Bob", "Cal", "Dee"))}
         seeds.clear()
-        with mock.patch.object(builder, "build_board", counted):
-            self.refused("seed 0: no case was found on 30 boards with 200 walks on each", twins, 0)
+        with mock.patch.object(builder, "build_board", counted), self.assertRaises(ValueError) as none:
+            clues.make_case(twins, 0)
         self.assertEqual(len(seeds), 30)
+        with self.assertRaises(ValueError) as last:
+            real(twins, seeds[-1])
+        found = str(last.exception).split("'s draw ", 1)[1].split("; ", 1)[0]
+        self.assertTrue(found.startswith("found only "), found)
+        self.assertEqual(str(none.exception), "seed 0: on all 30 boards the riddle table gave too few people who can "
+                         f"share a board, and no board was built; the last draw {found}")
         # anything else build_board refuses is refused at once, in its words
         for option, words in (({"level": "tricky"}, "level must be 'easy', 'medium' or 'hard', got 'tricky'"),
                               ({"names": ["Ann"] * 3}, None)):
@@ -630,6 +636,38 @@ class MakeCase(unittest.TestCase):
             self.assertEqual(len(seeds), 1, option)
             if words is not None:
                 self.assertEqual(str(refused.exception), words)
+
+    def test_every_way_to_no_case_says_what_was_tried(self):
+        # the words name the boards really built: all of them, some (the others' draws falling short), or none, and then
+        # the last short draw's own count, whichever draw that was
+        real = builder.build_board
+
+        def short(seed, found):
+            return ValueError(f"seed {seed}'s draw found only {found} of the 6 people needed from the riddle table for US "
+                              "at easy who can share a board; another seed may build one")
+
+        def falls_short(every):
+            calls = []
+
+            def stand_in(table, seed, **options):
+                calls.append(seed)
+                if len(calls) % every == 0:
+                    return real(table, seed, **options)
+                raise short(seed, len(calls) % 6)
+            return stand_in
+        nothing = mock.patch.object(clues, "_walk", lambda *args, **options: None)
+        for every, words in ((1, "seed 2: no case was found on 30 boards with 200 walks on each"),
+                             (3, "seed 2: no case was found on 10 boards with 200 walks on each, and the draws for the "
+                                 "other 20 found too few people from the riddle table who can share a board"),
+                             (31, "seed 2: on all 30 boards the riddle table gave too few people who can share a board, "
+                                  "and no board was built; the last draw found only 0 of the 6 people needed from the "
+                                  "riddle table for US at easy who can share a board")):
+            with mock.patch.object(builder, "build_board", falls_short(every)), nothing:
+                self.refused(words, shipped_table(), 2)
+        # a quota no board can meet is told on the first board built, however many draws fell short before it
+        with mock.patch.object(builder, "build_board", falls_short(4)):
+            self.refused("riddles asks for at least 6 riddle clues, and a board names 5 people a clue may be about",
+                         shipped_table(), 1, clues=7, riddles=(6, 6), shape=(1, 2, 6, 4))
 
     def test_no_case_ends_in_a_plain_error(self):
         # a board of eight holds five people besides the killer, the arrested person and the victim: six clues cannot each

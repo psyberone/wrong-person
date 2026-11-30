@@ -322,9 +322,10 @@ def make_case(table, seed, *, clues=5, riddles=(1, 2), shape=builder.CHAPTER_SHA
     A seed that is not a whole number 0 or more (True is not one), `clues` that is not a whole number 3 to 9, and
     `riddles` that is not such a pair are refused with a ValueError that starts by naming them; a board option is
     refused as build_board refuses it, in its words. A board whose draw falls short (build_board's refusal of its own
-    seed's draw) is passed over, as a board on which no walk finishes is. A quota the board's riddle people cannot
-    meet, and a seed no case comes from in the tries, end in a ValueError that says so. Never a best attempt: a case is only ever returned
-    proved.
+    seed's draw) is passed over, as a board on which no walk finishes is. A quota the first board built cannot meet
+    ends in a ValueError that says so. A seed no case comes from in the tries ends in a ValueError that names the
+    boards really built and the draws that fell short; if every draw fell short, it says no board was built and gives
+    the last draw's count from build_board. Never a best attempt: a case is only ever returned proved.
     """
     if type(seed) is not int or seed < 0:
         got = seed if type(seed) is int else _kind(seed)
@@ -334,6 +335,7 @@ def make_case(table, seed, *, clues=5, riddles=(1, 2), shape=builder.CHAPTER_SHA
         raise ValueError(f"clues must be a whole number from 3 to 9, got {got}")
     low, high = _quota(riddles, clues)
     rng = random.Random(seed)
+    built, found = 0, None
     for _ in range(BOARDS):
         drawn = builder._below(rng, 1 << 32)
         try:
@@ -343,8 +345,10 @@ def make_case(table, seed, *, clues=5, riddles=(1, 2), shape=builder.CHAPTER_SHA
             # build_board refuses a draw that falls short in words that open with the seed it was given, a seed no
             # caller sees: that board is passed over, and the next is drawn. Every other refusal is passed on as it is.
             if str(error).startswith(f"seed {drawn}'s draw found only "):
+                found = str(error)[len(f"seed {drawn}'s draw "):].split("; ", 1)[0]
                 continue
             raise
+        built += 1
         board, said = setup.board, dict(setup.riddles)
         named = [name for name, _ in setup.riddles if name != setup.decoy]
         if low > len(named):            # no two clues share a match and its letters: one riddle clue a person at most
@@ -372,4 +376,9 @@ def make_case(table, seed, *, clues=5, riddles=(1, 2), shape=builder.CHAPTER_SHA
         case = Case(board, told + (engine.Rule("name", "is", setup.decoy, False),), setup.killer, setup.victim,
                     setup.decoy, tuple((name, said[name]) for name in people), seed)
         return prove(case)
-    raise ValueError(f"seed {seed}: no case was found on {BOARDS} boards with {WALKS} walks on each")
+    if not built:
+        raise ValueError(f"seed {seed}: on all {BOARDS} boards the riddle table gave too few people who can share a "
+                         f"board, and no board was built; the last draw {found}")
+    short = "" if built == BOARDS else (f", and the draws for the other {BOARDS - built} found too few people from the "
+                                        "riddle table who can share a board")
+    raise ValueError(f"seed {seed}: no case was found on {built} boards with {WALKS} walks on each{short}")
