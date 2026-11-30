@@ -9,9 +9,10 @@ left. The police, as usual, arrested somebody else.
 ## Computer made, proved solvable
 
 The generator, the part that puts puzzles together, now composes a case from a
-starting number and proves it before handing it over. Printing a case as a page
-is still to come (see Status). The first two points below are the rules it is
-built to.
+starting number and proves it before handing it over, and a command saves a
+case as a file, checks a saved case and shows it as plain text to solve by
+hand. Printing a case as a page is still to come (see Status). The first two
+points below are the rules it is built to.
 
 **Computer generated, not AI generated.** Every puzzle is put together and
 checked by an ordinary computer program, the kind that follows fixed rules. No
@@ -47,7 +48,11 @@ Early. What is here, and tested:
 - the generator, which composes a case from a starting number: it picks the
   clues, then proves the case with the rule engine and the wording before it
   hands it over. The same number gives the same case on every Python the
-  package supports.
+  package supports;
+- the saved case, a case written as a file of plain text that says how to make
+  it again; reading one back is strict, and the case is proved again;
+- the command, `wrong-person`, which makes a case and saves it, checks a saved
+  case, and shows one as plain text to solve by hand (see "Make a case").
 
 Not built yet: the printable pages (sized for a 7 x 9.25 inch planner page).
 
@@ -127,6 +132,30 @@ The killer is near a name beginning with H, E, L or P.
 The police arrested the wrong person.
 True Maxwell
 ```
+
+## Make a case
+
+From the repository root (or, with the package installed, as `wrong-person`):
+
+```console
+$ PYTHONPATH=src python3 -m wrong_person case 1 -o case1.json
+$ PYTHONPATH=src python3 -m wrong_person check case1.json
+case1.json: proved, and rebuilt the same from seed 1
+$ PYTHONPATH=src python3 -m wrong_person show case1.json
+```
+
+`case` makes the case for a starting number (the seed) and saves it, to the
+screen or, with `-o`, to a new file; it never writes over a file that is there.
+The file is read back and proved before it is written. Options choose the
+number of clues (`--clues`), how many are about a person named by riddle
+(`--riddle-clues`), the board's shape (`--shape`), where the riddles must make
+sense (`--place`), how hard they are (`--level`), names to put on the board or
+keep off it (`--include`, `--exclude`), the killer or the killer's first letter
+(`--killer`, `--killer-initial`), and other riddle or name files
+(`--riddle-table`, `--name-pool`). `check` proves a saved case and, when the
+riddle and name files are the ones it was made from, makes it again and
+compares. `show` prints it to solve: the premise, the rules, the clues and the
+board, never the answer. `wrong-person --help` lists everything.
 
 ## Tests
 

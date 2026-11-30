@@ -8,9 +8,11 @@ CONTRIBUTING.md says how to add one.
 
 Most were planted by hand during the three reviews of the repository checks,
 by the AI reviewers and by the AI coding assistant that wrote the fixes. J01 to
-J16 are later: the coding assistant wrote J01 to J14 with the job that plants
-these faults, J15 after that job's review, and J16 when the job was given
-thirty minutes instead of ten (#29). A tag in square brackets says
+J18 are later: the coding assistant wrote J01 to J14 with the job that plants
+these faults, J15 after that job's review, J16 when the job was given
+thirty minutes instead of ten (#29), and J17 and J18 when the package job
+began to run the command the wheel installs (#10). L17 is written again for
+those two lines. A tag in square brackets says
 where a fault came from: G1 to G5 are the reviewers of the five gates, each
 with that reviewer's own name for the fault, and M with a number is the review
 finding whose fix the fault was planted against. For L01 to L18 the tag is the
@@ -966,6 +968,12 @@ FAULTS = [
     ("J16 the faults job is given ten minutes again",
      "test_workflow.Workflow.test_every_job_has_a_time_limit_and_the_scans_own_limit_on_git_is_well_inside_its_jobs",
      [(WF, "    name: faults\n    runs-on: ubuntu-24.04\n    timeout-minutes: 30\n", "    name: faults\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n")]),
+    ("J17 the package job makes a case with the installed command but does not check it",
+     "test_workflow.Workflow.test_each_job_runs_exactly_these_commands",
+     [(WF, '          "$RUNNER_TEMP/clean/bin/wrong-person" check "$RUNNER_TEMP/c.json"\n', "")]),
+    ("J18 the page's copy of the package job does not run the installed command",
+     "test_workflow.Floors.test_the_page_gives_the_package_jobs_own_commands_for_a_contributor_to_run",
+     [(CO, '"$check/clean/bin/wrong-person" case 1 -o "$check/c.json"\n"$check/clean/bin/wrong-person" check "$check/c.json"\n', "")]),
     # ---- the third review of the repository checks
     ("L01 [H7] what follows the last hash in a message is not read",
      "test_private_words.Scan.test_a_word_after_the_last_hash_in_a_message_is_found",
@@ -1017,7 +1025,8 @@ FAULTS = [
      [(CO, "if home not in found.parents:\n", "if False:\n")]),
     ("L17 [P6] the page runs the tests with the computer's Python and not the clean one",
      "test_workflow.Floors.test_the_page_gives_the_package_jobs_own_commands_for_a_contributor_to_run",
-     [(CO, '"$check/clean/bin/python" -m unittest discover -s tests\n)', "python3 -m unittest discover -s tests\n)")]),
+     [(CO, '"$check/clean/bin/python" -m unittest discover -s tests\n"$check/clean/bin/wrong-person" case',
+       'python3 -m unittest discover -s tests\n"$check/clean/bin/wrong-person" case')]),
     ("L18 [P7] the page installs the wheel with what else it needs from the network",
      "test_workflow.Floors.test_the_page_gives_the_package_jobs_own_commands_for_a_contributor_to_run",
      [(CO, "--no-index --no-deps ", "")]),

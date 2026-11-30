@@ -445,6 +445,13 @@ class Check(Made):
         self.refused(["check", str(self.where)], 1, f"cannot read {self.where}: ")
         self.refused(["check"], 2, "the following arguments are required: FILE")
 
+    def test_the_readme_shows_what_check_prints(self):
+        path = self.write("case1.json", ran("case", "1")[1])
+        said = run(["check", path])[1].replace(path, "case1.json")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("$ PYTHONPATH=src python3 -m wrong_person case 1 -o case1.json\n"
+                      "$ PYTHONPATH=src python3 -m wrong_person check case1.json\n" + said, readme)
+
     def test_a_rebuild_that_gives_another_case_is_refused(self):
         path = self.resaved("seed2.json", case=dataclasses.replace(self.case_1().case, seed=2))
         self.assertEqual(run(["check", path]), (1, "", f"wrong-person: {path}: proved, but seed 2 rebuilds it as another case\n"))

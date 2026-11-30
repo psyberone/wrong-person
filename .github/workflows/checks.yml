@@ -91,7 +91,7 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/clean"
           "$RUNNER_TEMP/clean/bin/python" -m pip install --no-index --no-deps "$RUNNER_TEMP"/dist/wrong_person-*.whl
-      - name: Run the tests against the installed wheel, away from the source
+      - name: Run the tests and the command against the installed wheel, away from the source
         run: |
           mkdir "$RUNNER_TEMP/apart"
           cp -R tests tools .github README.md CONTRIBUTING.md REVIEW.md pyproject.toml "$RUNNER_TEMP/apart/"
@@ -106,6 +106,8 @@ jobs:
           print(f"testing the installed package at {found}")
           PY
           "$RUNNER_TEMP/clean/bin/python" -m unittest discover -s tests
+          "$RUNNER_TEMP/clean/bin/wrong-person" case 1 -o "$RUNNER_TEMP/c.json"
+          "$RUNNER_TEMP/clean/bin/wrong-person" check "$RUNNER_TEMP/c.json"
 
   mutation:
     name: mutation

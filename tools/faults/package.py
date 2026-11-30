@@ -2726,4 +2726,7 @@ FAULTS = [
     ("E770 [u12] a character the output cannot hold is written as it is, and Python refuses it",
      SH + "test_an_accent_the_output_cannot_hold_is_written_as_its_escape",
      [(CL, '    return text if encoding is None else ', '    return text if True else ')]),
+    ("E771 [u12] the README shows check saying what it does not say",
+     CK + "test_the_readme_shows_what_check_prints",
+     [(R, "case1.json: proved, and rebuilt the same from seed 1\n", "case1.json: proved and rebuilt from seed 1\n")]),
 ]
