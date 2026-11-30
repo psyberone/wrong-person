@@ -72,12 +72,15 @@ module, or one of a few plain words that the test holds.
 
 ### The package, `src/wrong_person/`
 
-It needs nothing outside Python's standard library. It prints nothing, writes no
-file and uses no network. `src/wrong_person/__init__.py` holds nothing but a line
-about the package; the rest is `src/wrong_person/engine.py`,
-`src/wrong_person/wording.py`, `src/wrong_person/builder.py`,
-`src/wrong_person/clues.py`, `src/wrong_person/casefile.py`, the riddle table and
-the name pool.
+It needs nothing outside Python's standard library, and uses no network. Only
+the command, `src/wrong_person/cli.py`, prints, and it writes a file only where
+it is told to; the rest prints nothing and writes no file.
+`src/wrong_person/__init__.py` holds nothing but a line about the package, and
+`src/wrong_person/__main__.py` runs the command when the package is run with
+python -m, and starts nothing when it is imported. The rest is
+`src/wrong_person/engine.py`, `src/wrong_person/wording.py`,
+`src/wrong_person/builder.py`, `src/wrong_person/clues.py`,
+`src/wrong_person/casefile.py`, the command, the riddle table and the name pool.
 
 Comes in, from the program that calls it:
 
@@ -108,6 +111,9 @@ Comes in, from the program that calls it:
   save, with the options it was made with and the digests of the files it was
   made from: `casefile.save`, which takes a `casefile.Saved`; and bytes to
   digest: `casefile.digest`;
+- a command line, as a list of text: `cli.main`, which makes a case and saves
+  it, checks a saved case, or shows one to solve, reading the files the command
+  line names;
 - a name to hold to the name rule, and text to take the accents off:
   `wording.name_problem` and `wording.fold`; and two names to compare:
   `builder.near_twins`;
@@ -171,6 +177,12 @@ Goes out, to the program that calls it:
   refused with a `ValueError` that says what is wrong, and `casefile.save`
   refuses what `casefile.load` would refuse;
 - the SHA-256 of some bytes, from `casefile.digest`;
+- from `cli.main`, its exit code (0 when done, 1 when what it was given is
+  refused, 2 when the command line cannot be read), with what it prints on
+  standard output, a saved case in a new file where it is told to write one, and
+  each refusal as one line on standard error, never a traceback. It writes a
+  saved case only once `casefile.load` has read its text back, proved it, and
+  found it the case that was made;
 - the rules a clue may be, from `clues.candidates`, on the letter sets in
   `clues.LETTER_SETS`: A to Z, then the crime words in `clues.CRIME_WORDS`;
 - a name pool as a tuple of names without accents, from `builder.load_names`;

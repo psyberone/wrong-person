@@ -17,6 +17,12 @@ def shipped_table():
     return wording.load_riddles()
 
 
+@functools.lru_cache(maxsize=None)
+def saved_text(saved):
+    """The saved text of a record, made the first time a test asks for it."""
+    return casefile.save(saved)
+
+
 # The options make_case takes when it is given none, as made_with holds them
 DEFAULTS = (("clues", 5), ("riddles", (1, 2)), ("shape", (2, 2, 12, 4)), ("place", "US"), ("level", "easy"),
             ("include", ()), ("exclude", ()), ("killer", None), ("killer_initial", None))
@@ -60,8 +66,13 @@ class SavedText(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        # The cases are made once, here; they are saved in each test's own body, so a fault in save fails a test and
+        # does not stop the class
         cls.made = [casefile.Saved(clues.make_case(shipped_table(), seed), DEFAULTS, TABLES) for seed in range(5)]
-        cls.texts = [casefile.save(saved) for saved in cls.made]
+
+    @property
+    def texts(self):
+        return [saved_text(saved) for saved in self.made]
 
     def test_load_gives_back_what_save_wrote(self):
         for saved, text in zip(self.made + [HAND], self.texts + [casefile.save(HAND)]):

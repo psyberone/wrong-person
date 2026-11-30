@@ -1,0 +1,308 @@
+"""The command: wrong-person case, check and show (#10, #9).
+
+Run from the repository root:  PYTHONPATH=src python3 -m unittest discover -s tests -v
+"""
+import contextlib
+import errno
+import functools
+import io
+import json
+import os
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import wrong_person
+from wrong_person import casefile, cli, clues, wording
+
+ROOT = Path(__file__).resolve().parent.parent
+PACKAGE = Path(wrong_person.__file__).resolve().parent
+# The SHA-256 of `wrong-person case 1` with the shipped files: the same bytes on every Python (#10)
+SEED_1 = "08818bfc7bded36e4aa5042e8c2a79f6469840722e1c60c2623fdd818ca00d17"
+# The options make_case takes when it is given none, as made_with holds them
+DEFAULTS = (("clues", 5), ("riddles", (1, 2)), ("shape", (2, 2, 12, 4)), ("place", "US"), ("level", "easy"),
+            ("include", ()), ("exclude", ()), ("killer", None), ("killer_initial", None))
+# A small riddle table, so each option's case is quick: six people anywhere at the easy level, three counted in the US
+# only, and three at the medium level
+SMALL_TABLE = {
+    "Amos": ["the one who rings the bell"], "Bella": ["the one who rows the boat"], "Cyril": ["the one who bakes bread"],
+    "Daisy": ["the one who mends nets"], "Edgar": ["the one who paints signs"], "Flora": ["the one who sells hats"],
+    "Gideon": [{"riddle": "the one who drives a cab", "places": ["US"]}],
+    "Hazel": [{"riddle": "the one who sorts mail", "places": ["US"]}],
+    "Ivor": [{"riddle": "the one who fixes clocks", "places": ["US"]}],
+    "Jasper": [{"riddle": "the one who tunes pianos", "level": "medium"}],
+    "Kitty": [{"riddle": "the one who keeps bees", "level": "medium"}],
+    "Lionel": [{"riddle": "the one who walks dogs", "level": "medium"}]}
+US_ONLY, MEDIUM = {"Gideon", "Hazel", "Ivor"}, {"Jasper", "Kitty", "Lionel"}
+SMALL_SHAPE = ("1", "2", "6", "4")
+
+
+def run(argv):
+    """main(argv) with what it writes caught -> (exit code, standard output, standard error)."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main(argv)
+    return code, out.getvalue(), err.getvalue()
+
+
+@functools.lru_cache(maxsize=None)
+def ran(*argv):
+    """run, once for each command line: the first test to ask pays for it."""
+    return run(list(argv))
+
+
+def shipped(name):
+    """The bytes of one of the data files shipped in the package."""
+    return (PACKAGE / name).read_bytes()
+
+
+class Made(unittest.TestCase):
+    """Files for the command to read, written once for the class in a folder of its own."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        cls.where = Path(cls.folder.name)
+        cls.table = cls.where / "small.json"
+        cls.table.write_text(json.dumps(SMALL_TABLE), encoding="utf-8")
+        cls.pool = cls.where / "pool.json"
+        names = json.loads(shipped("names.json"))["names"][:80]
+        cls.pool.write_text(json.dumps({"names": names}), encoding="utf-8")
+        cls.pool_names = set(names)
+
+    def small(self, *options, seed="0"):
+        """`case` on the small table and board, with these options -> the record read back from what it printed."""
+        code, out, err = ran("case", seed, "--riddle-table", str(self.table), "--shape", *SMALL_SHAPE, *options)
+        self.assertEqual((code, err), (0, ""), options)
+        return casefile.load(out)
+
+    def refused(self, argv, code, start):
+        """The command line is refused with `code` and one line on standard error that starts as given."""
+        got, out, err = run(argv)
+        self.assertEqual(got, code, (argv, err))
+        self.assertEqual(out, "", argv)
+        self.assertTrue(err.startswith("wrong-person: " + start), (argv, err))
+        self.assertTrue(err.endswith("\n"), (argv, err))
+        self.assertEqual(err.count("\n"), 1, (argv, err))
+        self.assertNotIn("Traceback", err, argv)
+        return err
+
+
+class Case(Made):
+    """`wrong-person case SEED` writes a proved case, read back and proved before it is written."""
+
+    def test_it_writes_the_saved_case_of_make_case_with_the_shipped_files(self):
+        code, out, err = ran("case", "1")
+        self.assertEqual((code, err), (0, ""))
+        tables = (("riddles", casefile.digest(shipped("riddles.json"))), ("names", casefile.digest(shipped("names.json"))))
+        made = casefile.Saved(clues.make_case(wording.load_riddles(), 1), DEFAULTS, tables)
+        self.assertEqual(out, casefile.save(made))
+        self.assertEqual(casefile.load(out), made)
+
+    def test_seed_1s_text_is_the_same_on_every_python(self):
+        out = ran("case", "1")[1]
+        self.assertEqual(casefile.digest(out.encode("ascii")), SEED_1)
+
+    def test_main_with_nothing_reads_the_command_line(self):
+        with mock.patch.object(sys, "argv", ["wrong-person", "case", "1"]):
+            self.assertEqual(run(None), ran("case", "1"))
+
+    def test_an_option_not_given_is_make_cases_own_default(self):
+        made = dict(self.small().made_with)
+        self.assertEqual(made, dict(DEFAULTS, shape=(1, 2, 6, 4)))
+        self.assertEqual(self.small().tables[0], ("riddles", casefile.digest(self.table.read_bytes())))
+        self.assertLessEqual({name for name, _ in self.small().case.riddles}, set(SMALL_TABLE))
+
+    def test_clues(self):
+        saved = self.small("--clues", "4")
+        self.assertEqual(dict(saved.made_with)["clues"], 4)
+        self.assertEqual(len(saved.case.rules), 5)
+
+    def test_riddle_clues(self):
+        saved = self.small("--riddle-clues", "2", "2")
+        self.assertEqual(dict(saved.made_with)["riddles"], (2, 2))
+        self.assertEqual(sum(rule.match == "is" for rule in saved.case.rules[:-1]), 2)
+
+    def test_shape(self):
+        code, out, err = ran("case", "0", "--riddle-table", str(self.table), "--shape", "1", "1", "6", "4")
+        saved = casefile.load(out)
+        self.assertEqual(dict(saved.made_with)["shape"], (1, 1, 6, 4))
+        self.assertEqual(saved.case.board.shape, (1, 1, 6, 4))
+
+    def test_place(self):
+        self.assertTrue(US_ONLY & {name for name, _ in self.small().case.riddles})        # seed 0 uses one in the US
+        saved = self.small("--place", "GB")
+        self.assertEqual(dict(saved.made_with)["place"], "GB")
+        self.assertFalse(US_ONLY & {name for name, _ in saved.case.riddles})
+
+    def test_level(self):
+        self.assertFalse(MEDIUM & {name for name, _ in self.small().case.riddles})
+        saved = self.small("--level", "medium")
+        self.assertEqual(dict(saved.made_with)["level"], "medium")
+        self.assertTrue(MEDIUM & {name for name, _ in saved.case.riddles})
+
+    def test_include_given_again(self):
+        saved = self.small("--include", "Quentin", "--include", "Rosalind")
+        self.assertEqual(dict(saved.made_with)["include"], ("Quentin", "Rosalind"))
+        self.assertLessEqual({"Quentin", "Rosalind"}, set(saved.case.board.names))
+
+    def test_exclude_given_again(self):
+        first, second = [name for name in self.small().case.board.names if name not in SMALL_TABLE][:2]
+        saved = self.small("--exclude", first, "--exclude", second)
+        self.assertEqual(dict(saved.made_with)["exclude"], (first, second))
+        self.assertFalse({first, second} & set(saved.case.board.names))
+
+    def test_killer(self):
+        saved = self.small("--killer", "Quentin")
+        self.assertEqual(dict(saved.made_with)["killer"], "Quentin")
+        self.assertEqual(saved.case.killer, "Quentin")
+
+    def test_killer_initial(self):
+        saved = self.small("--killer-initial", "Q")
+        self.assertEqual(dict(saved.made_with)["killer_initial"], "Q")
+        self.assertTrue(saved.case.killer.startswith("Q"), saved.case.killer)
+
+    def test_name_pool(self):
+        saved = self.small("--name-pool", str(self.pool))
+        self.assertEqual(saved.tables, (("riddles", casefile.digest(self.table.read_bytes())),
+                                        ("names", casefile.digest(self.pool.read_bytes()))))
+        self.assertLessEqual(set(saved.case.board.names), self.pool_names | set(SMALL_TABLE))
+        self.assertEqual(self.small().tables[1], ("names", casefile.digest(shipped("names.json"))))
+
+    def test_nothing_is_written_that_did_not_read_back(self):
+        out = self.where / "held.json"
+        other = casefile.Saved(clues.make_case(wording.load_riddles(), 1), DEFAULTS, (("riddles", "0" * 64), ("names", "0" * 64)))
+        for given, says in ((mock.Mock(side_effect=ValueError("held back")), "held back"),
+                            (mock.Mock(return_value=other), "the saved text did not read back as the case that was made")):
+            with mock.patch.object(casefile, "load", given):
+                for argv in (["case", "1"], ["case", "1", "-o", str(out)]):
+                    with self.subTest(argv=argv, says=says):
+                        self.refused(argv, 1, says)
+                        given.assert_called()
+                        self.assertFalse(out.exists())
+
+    def test_o_writes_a_new_file_and_prints_nothing(self):
+        out = self.where / "new.json"
+        self.assertEqual(run(["case", "1", "-o", str(out)]), (0, "", ""))
+        self.assertEqual(out.read_bytes(), ran("case", "1")[1].encode("ascii"))
+
+    def test_o_never_writes_over_what_is_there(self):
+        there = self.where / "there.json"
+        there.write_bytes(b"kept")
+        self.refused(["case", "1", "-o", str(there)], 1, f"{there} is there already")
+        self.assertEqual(there.read_bytes(), b"kept")
+        self.refused(["case", "1", "-o", str(self.where)], 1, f"{self.where} is there already")
+        self.refused(["case", "1", "-o", str(self.where / "none" / "c.json")], 1, f"cannot write {self.where / 'none'}")
+
+    def test_a_write_that_fails_leaves_no_file(self):
+        out = self.where / "full.json"
+
+        class Full:
+            def __init__(self, path, mode):
+                self.file = open(path, mode)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *raised):
+                self.file.close()
+
+            def write(self, data):
+                self.file.write(data[:10])
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+        with mock.patch.object(cli, "open", Full, create=True):
+            self.refused(["case", "1", "-o", str(out)], 1, f"cannot write {out}: No space left on device")
+        self.assertFalse(out.exists())
+
+    def test_each_refusal_is_one_line(self):
+        missing = str(self.where / "missing.json")
+        broken = self.where / "broken.json"
+        broken.write_text("{", encoding="utf-8")
+        tiny = self.where / "tiny.json"
+        tiny.write_text(json.dumps({"Amos": ["the one who rings the bell"]}), encoding="utf-8")
+        rows = [
+            ([], 2, "the following arguments are required"),
+            (["solve"], 2, "argument command: invalid choice: 'solve'"),
+            (["case"], 2, "the following arguments are required: SEED"),
+            (["case", "-1"], 1, "seed must be a whole number 0 or more, got -1"),
+            (["case", "007"], 2, "argument SEED: a whole number is written without a leading 0, got '007'"),
+            (["case", "1e3"], 2, "argument SEED: must be a whole number, written in the digits 0 to 9, got '1e3'"),
+            (["case", "\u0661"], 2, "argument SEED: must be a whole number, written in the digits 0 to 9, got '\u0661'"),
+            (["case", "9" * 5000], 2, "argument SEED: must be at most 4300 digits long, got 5000"),
+            (["case", "1", "--clues", "12"], 1, "clues must be a whole number from 3 to 9, got 12"),
+            (["case", "1", "--clues", "x"], 2, "argument --clues: must be a whole number"),
+            (["case", "1", "--clues", "1234567890"], 2, "argument --clues: must be at most 9 digits long, got 10"),
+            (["case", "1", "--riddle-clues", "3"], 2, "argument --riddle-clues: expected 2 arguments"),
+            (["case", "1", "--riddle-clues", "0", "1"], 1, "riddles must be a pair of whole numbers with 0 < low"),
+            (["case", "1", "--shape", "1", "2"], 2, "argument --shape: expected 4 arguments"),
+            (["case", "1", "--shape", "0", "1", "1", "1"], 1, "shape must be four positive whole numbers"),
+            (["case", "1", "--place", "XX"], 1, "place: "),
+            (["case", "1", "--place", "U\nS"], 1, "place: "),
+            (["case", "1", "--level", "tricky"], 1, "level must be 'easy', 'medium' or 'hard', got 'tricky'"),
+            (["case", "1", "--killer", "Q"], 1, "killer"),
+            (["case", "1", "--killer", "Quentin", "--killer-initial", "Q"], 2,
+             "argument --killer-initial: not allowed with argument --killer"),
+            (["case", "1", "--riddle-table", missing], 1, f"cannot read {missing}: No such file or directory\n"),
+            (["case", "1", "--riddle-table", str(self.where)], 1, f"cannot read {self.where}: "),
+            (["case", "1", "--riddle-table", str(broken)], 1, "broken.json: "),
+            (["case", "1", "--name-pool", missing], 1, f"cannot read {missing}: "),
+            (["case", "1", "--name-pool", str(broken)], 1, "broken.json: "),
+            (["case", "1", "--riddle-table", str(tiny)], 1, "the riddle table has 1 people for US at easy"),
+        ]
+        for argv, code, start in rows:
+            with self.subTest(argv=argv[:6]):
+                self.refused(argv, code, start)
+        # No case found for the seed, with few tries, so it is quick
+        with mock.patch.object(clues, "BOARDS", 2), mock.patch.object(clues, "WALKS", 1):
+            self.refused(["case", "0", "--riddle-table", str(self.table), "--shape", "1", "1", "1", "7"], 1,
+                         "seed 0: no case was found on 2 boards with 1 walks on each")
+
+    def test_a_file_that_goes_away_between_two_reads_is_one_line(self):
+        gone = OSError(errno.ENOENT, "No such file or directory", "small.json")
+        with mock.patch.object(wording, "load_riddles", side_effect=gone):
+            self.refused(["case", "0", "--riddle-table", str(self.table)], 1, "[Errno 2] No such file or directory: 'small.json'")
+
+    def test_a_message_is_one_line_whatever_it_quotes(self):
+        err = self.refused(["case", "1", "--riddle-table", str(self.where / "no\nsuch\x00")], 1, "cannot read ")
+        self.assertIn("no\\nsuch\\x00", err)
+
+    def test_help_is_printed_in_full(self):
+        code, out, err = run(["--help"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(out.startswith("usage: wrong-person "), out)
+
+    def test_a_command_line_holding_other_than_text_is_refused(self):
+        with self.assertRaises(ValueError) as refused:
+            cli.main(["case", 1])
+        self.assertEqual(str(refused.exception), "argv must be a list of text, got a list holding int")
+
+    def test_the_package_run_as_a_program_runs_the_command(self):
+        # runpy warns when the module it runs was imported before, as the test of every module's ways in imports it
+        out, err = io.StringIO(), io.StringIO()
+        with (mock.patch.dict(sys.modules), mock.patch.object(sys, "argv", ["wrong_person", "case", "1"]),
+              contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as done):
+            sys.modules.pop("wrong_person.__main__", None)
+            runpy.run_module("wrong_person", run_name="__main__")
+        self.assertEqual((done.exception.code, out.getvalue(), err.getvalue()), ran("case", "1"))
+        with mock.patch.dict(sys.modules):
+            sys.modules.pop("wrong_person.__main__", None)
+            self.assertEqual(runpy.run_module("wrong_person")["__name__"], "wrong_person.__main__")  # imported, it runs nothing
+
+    def test_python_m_wrong_person_runs_the_command(self):
+        done = subprocess.run([sys.executable, "-m", "wrong_person", "case", "1"], capture_output=True, text=True,
+                              env=dict(os.environ, PYTHONPATH=str(PACKAGE.parent)), cwd=ROOT, timeout=120)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), ran("case", "1"))
+
+    def test_the_package_installs_the_command(self):
+        self.assertIn('[project.scripts]\nwrong-person = "wrong_person.cli:main"\n',
+                      (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,174 @@
+"""
+cli.py - the command, wrong-person: make a case and save it, check a saved case, show one to solve.
+
+    wrong-person case SEED [-o FILE] [options]   a proved case, saved, on standard output or in a new FILE
+
+Each option of `case` is the make_case option of the same name, and one not given is make_case's own default. The
+saved text is read back with casefile.load, which proves it, and held to the case made, before a byte is written.
+
+A refusal is one line on standard error that starts "wrong-person: ", never a Python traceback: the exit code is 1
+when the package refuses what it was given, and 2 when the command line cannot be read.
+"""
+import argparse
+import importlib.resources
+import inspect
+import os
+import re
+import sys
+
+from . import builder, casefile, clues, wording
+
+PROG = "wrong-person"
+# make_case's own defaults for the options made_with holds
+_DEFAULTS = {name: part.default for name, part in inspect.signature(clues.make_case).parameters.items()
+             if name in casefile.OPTIONS}
+_NUMBER = re.compile(r"-?[0-9]+")
+_MOST_DIGITS = 4300             # the longest whole number every supported Python turns into text and back by default
+
+
+def _kind(given):
+    """The name of what came, for a message: its type's name, never the value."""
+    return type(given).__name__
+
+
+class _CommandLine(Exception):
+    """The command line cannot be read: exit 2."""
+
+
+class _Parser(argparse.ArgumentParser):
+    """A parser whose error is one line, made by main, in place of argparse's usage and its own exit."""
+
+    def error(self, message):
+        raise _CommandLine(message)
+
+
+def _whole(most):
+    """An argparse type: a whole number in the digits 0 to 9, with a minus or not, at most `most` digits long. A
+    negative number is taken, so the package refuses it in its own words."""
+    def whole(text):
+        if not _NUMBER.fullmatch(text):
+            raise argparse.ArgumentTypeError(f"must be a whole number, written in the digits 0 to 9, got {text!r}")
+        digits = text.lstrip("-")
+        if len(digits) > most:
+            raise argparse.ArgumentTypeError(f"must be at most {most} digits long, got {len(digits)}")
+        if len(digits) > 1 and digits.startswith("0"):
+            raise argparse.ArgumentTypeError(f"a whole number is written without a leading 0, got {text!r}")
+        return int(digits) * (-1 if text.startswith("-") else 1)
+    return whole
+
+
+def _parser():
+    parser = _Parser(prog=PROG, description="You've Got the Wrong Person! Computer generated mystery puzzles.")
+    commands = parser.add_subparsers(dest="command", metavar="command", required=True)
+    case = commands.add_parser("case", help="make a case from a seed and save it")
+    case.add_argument("seed", metavar="SEED", type=_whole(_MOST_DIGITS), help="the seed, a whole number 0 or more")
+    case.add_argument("-o", dest="out", metavar="FILE", help="write the saved case to FILE, which must not be there yet")
+    case.add_argument("--clues", type=_whole(9), default=_DEFAULTS["clues"], metavar="N",
+                      help="clues before the note (3 to 9)")
+    case.add_argument("--riddle-clues", dest="riddles", nargs=2, type=_whole(9), default=_DEFAULTS["riddles"],
+                      metavar=("LOW", "HIGH"), help="how many clues may be about a person named by riddle")
+    case.add_argument("--shape", nargs=4, type=_whole(9), default=_DEFAULTS["shape"], metavar=("C", "P", "L", "N"),
+                      help="chapters, pages in a chapter, lines on a page, names on a line")
+    case.add_argument("--place", default=_DEFAULTS["place"], metavar="CODE", help="where the riddles must count")
+    case.add_argument("--level", default=_DEFAULTS["level"], help="easy, medium or hard")
+    case.add_argument("--include", action="append", default=[], metavar="NAME", help="a name to put on the board")
+    case.add_argument("--exclude", action="append", default=[], metavar="NAME", help="a name to keep off the board")
+    killer = case.add_mutually_exclusive_group()
+    killer.add_argument("--killer", default=_DEFAULTS["killer"], metavar="NAME", help="the killer's name")
+    killer.add_argument("--killer-initial", default=_DEFAULTS["killer_initial"], metavar="X",
+                        help="the letter the killer's name starts with")
+    case.add_argument("--riddle-table", dest="table", metavar="FILE", help="the riddle table (the shipped one if not given)")
+    case.add_argument("--name-pool", dest="pool", metavar="FILE", help="the name pool (the shipped one if not given)")
+    return parser
+
+
+def _why(error):
+    """What an error from opening or writing a file says: the system's words when it gives them."""
+    return getattr(error, "strerror", None) or str(error)
+
+
+def _read(path):
+    """A file's bytes, or a ValueError that names it."""
+    try:
+        with open(path, "rb") as file:
+            return file.read()
+    except (OSError, ValueError) as error:          # ValueError: a path holding a null character
+        raise ValueError(f"cannot read {path}: {_why(error)}") from error
+
+
+def _files(table, pool):
+    """The riddle table, the name pool (None for the shipped one, which make_case reads itself) and the digests of the
+    two files, from the paths given or the files shipped in the package."""
+    shipped = importlib.resources.files("wrong_person")
+    if table is None:
+        riddles, table_digest = wording.load_riddles(), casefile.digest(shipped.joinpath("riddles.json").read_bytes())
+    else:
+        table_digest = casefile.digest(_read(table))
+        riddles = wording.load_riddles(table)
+    if pool is None:
+        names, pool_digest = None, casefile.digest(shipped.joinpath("names.json").read_bytes())
+    else:
+        pool_digest = casefile.digest(_read(pool))
+        names = list(builder.load_names(pool))
+    return riddles, names, (("riddles", table_digest), ("names", pool_digest))
+
+
+def _write_new(path, data):
+    """Write `data` to a new file at `path`; a path that is there already is refused, and a file that cannot be written
+    in full is taken away again."""
+    try:
+        file = open(path, "xb")
+    except FileExistsError as error:
+        raise ValueError(f"{path} is there already, and -o writes only a new file") from error
+    except (OSError, ValueError) as error:
+        raise ValueError(f"cannot write {path}: {_why(error)}") from error
+    try:
+        with file:
+            file.write(data)
+    except OSError as error:
+        os.remove(path)
+        raise ValueError(f"cannot write {path}: {_why(error)}; nothing was left there") from error
+
+
+def _case(args):
+    riddles, names, tables = _files(args.table, args.pool)
+    made_with = tuple((key, tuple(value) if isinstance(value, list) else value)
+                      for key, value in ((key, getattr(args, key)) for key in casefile.OPTIONS))
+    saved = casefile.Saved(clues.make_case(riddles, args.seed, **dict(made_with), names=names), made_with, tables)
+    text = casefile.save(saved)
+    if casefile.load(text) != saved:            # the proof runs on the very text that is written (#9)
+        raise ValueError("the saved text did not read back as the case that was made, so it was not written")
+    if args.out is None:
+        sys.stdout.write(text)
+    else:
+        _write_new(args.out, text.encode("ascii"))
+
+
+def _one_line(text):
+    """`text` with each character that is not printed (a newline, say) written as its escape, so it is one line."""
+    return "".join(char if char.isprintable() else repr(char)[1:-1] for char in text)
+
+
+def main(argv=None):
+    """Run the command on `argv`, a list of text (sys.argv[1:] when None) -> the exit code: 0 when done, 1 when the
+    package refused what it was given, 2 when the command line cannot be read. It writes only to sys.stdout and
+    sys.stderr, and a file only where -o says. Anything else as `argv` is refused with a ValueError."""
+    if argv is None:
+        argv = sys.argv[1:]
+    elif not isinstance(argv, list):
+        raise ValueError(f"argv must be a list of text or None, got {_kind(argv)}")
+    wrong = next((_kind(part) for part in argv if not isinstance(part, str)), None)
+    if wrong is not None:
+        raise ValueError(f"argv must be a list of text, got a list holding {wrong}")
+    try:
+        args = _parser().parse_args(argv)
+        _case(args)
+    except SystemExit as done:                  # argparse's --help, printed in full
+        return done.code
+    except _CommandLine as error:
+        sys.stderr.write(f"{PROG}: {_one_line(str(error))}\n")
+        return 2
+    except (ValueError, OSError) as error:
+        sys.stderr.write(f"{PROG}: {_one_line(str(error))}\n")
+        return 1
+    return 0

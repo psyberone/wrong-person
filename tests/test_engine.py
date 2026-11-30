@@ -1,8 +1,10 @@
 """Run from the repository root:  PYTHONPATH=src python3 -m unittest discover -s tests -v"""
 import collections
+import contextlib
 import dataclasses
 import importlib
 import inspect
+import io
 import itertools
 import json
 import os
@@ -18,7 +20,7 @@ import unittest.mock
 from pathlib import Path
 
 import wrong_person
-from wrong_person import builder, casefile, clues
+from wrong_person import builder, casefile, cli, clues
 from wrong_person import engine as e
 from wrong_person import wording
 
@@ -1831,7 +1833,15 @@ WAYS_IN = [
                                  "exclude": [], "killer": None, "killer_initial": None},
         "tables": {"riddles": "0" * 64, "names": "0" * 64}}), "text or bytes", "a saved case must be text or bytes", "type")]),
     ("digest", casefile.digest, [(b"Ab", "text or bytes", "data to digest must be bytes", "type")]),
+    # The command, with what it prints caught: the good command line asks only for its help
+    ("main", lambda argv: quiet(cli.main, argv), [(["--help"], "list or nothing", "argv must be a list of text", "type")]),
 ]
+def quiet(call, *args):
+    """call(*args) with what it prints to standard output and standard error caught and dropped."""
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        return call(*args)
+
+
 # Public, and taking what they are given as the ways in made it: they check little (REVIEW.md).
 HELPERS = {"matches", "holds", "letters", "Board.index", "Board.cells"}
 # Records the package makes and hands out.
