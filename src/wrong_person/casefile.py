@@ -26,6 +26,13 @@ OPTIONS = ("clues", "riddles", "shape", "place", "level", "include", "exclude", 
 TABLES = ("riddles", "names")           # the riddle table file and the name pool file, by their SHA-256
 MARKS = tuple(field.name for field in dataclasses.fields(wording.Riddle))      # a riddle saved whole: its text and every mark
 _DIGEST = re.compile(r"[0-9a-f]{64}")
+_DEEPEST = 32           # a saved case is four deep; JSON nested deeper than this is refused before it is parsed
+_QUOTED = 60            # the most of a value read that a message quotes, before "..."
+_PASSED = 200           # the most of a message from the engine or the proof that is passed on, before "..."
+# A JSON string, its escapes and all, and a bracket or brace: in UTF-8, a quote or a backslash is never part of
+# another character, so the bytes can be counted as they are
+_STRING = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"', re.DOTALL)
+_BRACKET = re.compile(rb"[][{}]")
 
 
 @dataclass(frozen=True)
@@ -41,6 +48,26 @@ class Saved:
 def _kind(given):
     """The name of what came, for a message: its type's name, never the value."""
     return type(given).__name__
+
+
+def _cut(text, most):
+    """`text`, cut to its first `most` characters and "..." when it is longer."""
+    return text if len(text) <= most else text[:most] + "..."
+
+
+def _quoted(value):
+    """A value read, as a message quotes it: its repr, cut to _QUOTED characters."""
+    return _cut(repr(value), _QUOTED)
+
+
+def _nesting(data, what):
+    """JSON bytes are nested at most _DEEPEST deep, counting brackets and braces outside its strings, or a ValueError
+    for `what` that says the limit. Counted before JSON is parsed, so the refusal is the same on every stack."""
+    depth = 0
+    for bracket in _BRACKET.findall(_STRING.sub(b"", data)):
+        depth += 1 if bracket in b"[{" else -1
+        if depth > _DEEPEST:
+            raise ValueError(f"{what} may be nested at most {_DEEPEST} deep, and this is nested deeper")
 
 
 def _json_kind(value):
@@ -100,10 +127,10 @@ def _parts(what, data, keys):
     """A JSON object holds exactly these keys, or a ValueError naming the first one missing, else the first not known."""
     for key in keys:
         if key not in data:
-            raise ValueError(f"{what} must hold {key!r}, and it does not")
+            raise ValueError(f"{what} must hold {_quoted(key)}, and it does not")
     for key in data:
         if key not in keys:
-            raise ValueError(f"{what} holds {key!r}, which is not one of its parts")
+            raise ValueError(f"{what} holds {_quoted(key)}, which is not one of its parts")
 
 
 def _want(what, value, check, wanted):
@@ -171,7 +198,7 @@ def _riddle(pair):
         raise ValueError(f"riddles must be a list of [name, riddle] pairs, got {got} in it")
     name, marks = pair
     _want("the name of a riddle", name, _TEXT, "text")
-    what = f"the riddle for {name!r}"
+    what = f"the riddle for {_quoted(name)}"
     _want(what, marks, _OBJECT, "an object")
     _parts(what, marks, MARKS)
     for mark in MARKS:
@@ -184,12 +211,16 @@ def _riddle(pair):
 def _read(text):
     """load, but for the name it is called by: save reads its own text back through this."""
     if isinstance(text, (bytes, bytearray)):
+        data = bytes(text)
         try:
-            text = bytes(text).decode("utf-8")
+            text = data.decode("utf-8")
         except UnicodeDecodeError as error:
             raise ValueError(f"a saved case must be UTF-8 text: {error}") from error
-    elif not isinstance(text, str):
+    elif isinstance(text, str):
+        data = text.encode("utf-8", "surrogatepass")
+    else:
         raise ValueError(f"a saved case must be text or bytes, got {_kind(text)}")
+    _nesting(data, "a saved case")
     twice = []
 
     def remember(pairs):
@@ -199,14 +230,14 @@ def _read(text):
 
     try:
         data = json.loads(text, object_pairs_hook=remember)
-    except (ValueError, RecursionError) as error:       # not JSON, nothing at all, or nested too deeply to read
+    except ValueError as error:       # not JSON, or nothing at all
         raise ValueError(f"a saved case must be JSON: {error}") from error
     if twice:
-        raise ValueError(f"a saved case holds each key once in each object, got {twice[0]!r} twice")
+        raise ValueError(f"a saved case holds each key once in each object, got {_quoted(twice[0])} twice")
     _want("a saved case", data, _OBJECT, "a JSON object")
     _parts("a saved case", data, KEYS)
     if _want("format", data["format"], _WHOLE, "a whole number") != FORMAT:
-        raise ValueError(f"the case is saved in format {data['format']}, and only format {FORMAT} can be read")
+        raise ValueError(f"the case is saved in format {_cut(str(data['format']), _QUOTED)}, and only format {FORMAT} can be read")
     for key, check, wanted in _PART_KINDS:
         _want(key, data[key], check, wanted)
     made, tables = data["made_with"], data["tables"]
@@ -217,18 +248,31 @@ def _read(text):
     for key in TABLES:
         _want(f"tables: {key}", tables[key], _digest_text, "a SHA-256 digest, 64 hex digits in lower case")
     riddles = tuple(_riddle(pair) for pair in data["riddles"])
-    board, rules = engine.case_from_json(text)      # the engine's own reader, for the board and the rules
-    case = clues.prove(clues.Case(board, tuple(rules), data["killer"], data["victim"], data["decoy"], riddles, data["seed"]))
+    try:
+        board, rules = engine.case_from_json(text)      # the engine's own reader, for the board and the rules
+        case = clues.prove(clues.Case(board, tuple(rules), data["killer"], data["victim"], data["decoy"], riddles, data["seed"]))
+    except ValueError as error:                         # in their words, which quote what was read whole: cut short
+        raise ValueError(_cut(str(error), _PASSED)) from error
+
+    # The proof matches names in capitals; each name is held to the board's own spelling, so a lookup cannot miss it
+    spelled = set(board.names)
+    named = [("killer", case.killer), ("victim", case.victim), ("decoy", case.decoy)]
+    named += [(f"riddles: the name of riddle {at}", name) for at, (name, _) in enumerate(case.riddles, 1)]
+    named += [(f"rules: the name in rule {at}", rule.value) for at, rule in enumerate(case.rules, 1) if rule.match == "is"]
+    for what, name in named:
+        if name not in spelled:
+            raise ValueError(f"{what} must be a name spelled as on the board, got {_quoted(name)}")
 
     # made_with must agree with the case it says it made: held on the proved case, so a note is last and the rest are clues
     told = case.rules[:-1]
     if made["clues"] != len(told):
-        raise ValueError(f"made_with says {made['clues']} clues, and the case holds {len(told)}")
+        raise ValueError(f"made_with says {_cut(str(made['clues']), _QUOTED)} clues, and the case holds {len(told)}")
     if tuple(made["shape"]) != board.shape:
-        raise ValueError(f"made_with says the shape {made['shape']}, and the board's shape is {list(board.shape)}")
+        raise ValueError(f"made_with says the shape {_cut(str(made['shape']), _QUOTED)}, and the board's shape is {list(board.shape)}")
     said, (low, high) = sum(rule.match == "is" for rule in told), made["riddles"]
     if not low <= said <= high:
-        raise ValueError(f"the case holds {said} riddle clue{'' if said == 1 else 's'}, outside made_with's {low} to {high}")
+        raise ValueError(f"the case holds {said} riddle clue{'' if said == 1 else 's'}, outside made_with's "
+                         f"{_cut(str(low), _QUOTED)} to {_cut(str(high), _QUOTED)}")
     return Saved(case, tuple((key, tuple(made[key]) if isinstance(made[key], list) else made[key]) for key in OPTIONS),
                  tuple((key, tables[key]) for key in TABLES))
 
@@ -237,10 +281,14 @@ def load(text):
     """Read a saved case -> Saved, proved by clues.prove on what was read.
 
     `text` is str, or UTF-8 bytes. Refused with a ValueError that says what is wrong: anything else; bytes that are not
-    UTF-8; text that is not JSON (an empty file among it) or is nested too deeply to read; a key written twice in any
-    object at any depth; what is not an object; a key missing or not known, in the case, in made_with, in tables or in
-    a riddle; a format other than FORMAT; any part of the wrong kind, naming the kind that came; a board or a rule that
-    engine.case_from_json refuses, in its words; a case clues.prove refuses, in its words; and made_with that disagrees
-    with the case: its count of clues, its shape, or a count of riddle clues outside its quota.
+    UTF-8; text nested more than 32 deep in brackets and braces outside its strings, counted before it is parsed, so
+    the same on every machine; text that is not JSON (an empty file among it); a key written twice in any object at any
+    depth; what is not an object; a key missing or not known, in the case, in made_with, in tables or in a riddle; a
+    format other than FORMAT; any part of the wrong kind, naming the kind that came; a board or a rule that
+    engine.case_from_json refuses, in its words; a case clues.prove refuses, in its words; a name of the killer, the
+    victim, the arrested person, a riddle or an "is" rule that the proof matched in capitals but the board spells
+    otherwise; and made_with that disagrees with the case: its count of clues, its shape, or a count of riddle clues
+    outside its quota. What a message quotes of the text is cut to 60 characters, and the words of the engine or the
+    proof to 200, each then "...".
     """
     return _read(text)

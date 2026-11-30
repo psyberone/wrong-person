@@ -167,12 +167,20 @@ REFUSED = [
     ("not JSON", raw('{"format": 1,'), "a saved case must be JSON: "),
     ("empty", raw(""), "a saved case must be JSON: Expecting value: line 1 column 1 (char 0)"),
     ("empty bytes", raw(b""), "a saved case must be JSON: Expecting value: line 1 column 1 (char 0)"),
-    ("nested too deeply", raw("[" * 100000 + "]" * 100000), "a saved case must be JSON: "),
+    # nested too deeply: refused by load's own count, before JSON is parsed, so the same on every stack
+    ("nested 100000 deep", raw("[" * 100000 + "]" * 100000), "a saved case may be nested at most 32 deep, and this is nested deeper"),
+    ("nested 33 deep", raw("[" * 33 + "]" * 33), "a saved case may be nested at most 32 deep, and this is nested deeper"),
+    ("nested 33 deep in objects", raw('{"a": ' * 33 + "1" + "}" * 33), "a saved case may be nested at most 32 deep"),
+    ("nested 33 deep as bytes", raw(b"[" * 33 + b"]" * 33), "a saved case may be nested at most 32 deep"),
+    ("nested 32 deep", raw("[" * 32 + "]" * 32), "a saved case must be a JSON object, got a list"),
+    ("nested 32 deep, and a string holding more", raw("[" * 31 + '"[[\\"[[[\\\\[["' + "]" * 31),
+     "a saved case must be a JSON object, got a list"),
     ("not an object", raw("[1, 2]"), "a saved case must be a JSON object, got a list"),
     ("an unknown key", change(set_to("colour", "red")), "a saved case holds 'colour', which is not one of its parts"),
     ("a key twice at the top", twice('\n "seed": 0,'), "a saved case holds each key once in each object, got 'seed' twice"),
     ("a key twice in a riddle", twice('\n    "level": "easy",'), "a saved case holds each key once in each object, got 'level' twice"),
     ("a key twice in made_with", twice('\n  "place": "US",'), "a saved case holds each key once in each object, got 'place' twice"),
+    ("format 0", change(set_to("format", 0)), "the case is saved in format 0, and only format 1 can be read"),
     ("format 2", change(set_to("format", 2)), "the case is saved in format 2, and only format 1 can be read"),
     ("format as text", change(set_to("format", "1")), "format must be a whole number, got text"),
     ("format as true", change(set_to("format", True)), "format must be a whole number, got true or false"),
@@ -252,6 +260,53 @@ class Refusals(unittest.TestCase):
         # the edits above leave the rest as it was: the hand case's text, edited to what it was, reads back
         self.assertEqual(casefile.load(edited(set_to("seed", 0))), HAND)
         self.assertEqual(casefile.load(edited(set_to("made_with", "riddles", [1, 3]))).made_with[1], ("riddles", (1, 3)))
+
+    def test_brackets_in_a_string_are_not_counted_as_nesting(self):
+        text = "the light [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[ {{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{ \\\"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[["
+        edit = set_to("riddles", 0, 1, "text", text)
+        self.assertEqual(casefile.load(edited(edit)).case.riddles[0], ("Amber", wording.Riddle(text)))
+
+    def test_a_name_must_be_spelled_as_on_the_board(self):
+        # The proof matches names in capitals; the saved form is this package's own, so load holds each name to the
+        # board's own spelling, and nothing that looks a name up can miss it
+        for edit, says in ((set_to("killer", "maxwell"), "killer must be a name spelled as on the board, got 'maxwell'"),
+                           (set_to("victim", "amber"), "victim must be a name spelled as on the board, got 'amber'"),
+                           (set_to("decoy", "MICHAEL"), "decoy must be a name spelled as on the board, got 'MICHAEL'"),
+                           (set_to("riddles", 0, 0, "amber"), "riddles: the name of riddle 1 must be a name spelled as on the board, got 'amber'"),
+                           (set_to("riddles", 2, 0, "holly"), "riddles: the name of riddle 3 must be a name spelled as on the board, got 'holly'"),
+                           (set_to("rules", 0, 2, "HOLLY"), "rules: the name in rule 1 must be a name spelled as on the board, got 'HOLLY'"),
+                           (set_to("rules", 3, 2, "michael"), "rules: the name in rule 4 must be a name spelled as on the board, got 'michael'")):
+            with self.subTest(says):
+                with self.assertRaises(ValueError) as refused:
+                    casefile.load(edited(edit))
+                self.assertEqual(str(refused.exception), says)
+
+    def test_what_a_message_quotes_is_cut_short(self):
+        # What load quotes of the text it was given is cut to 60 characters, then "...", and a message passed on from
+        # the engine or the proof is cut to 200, then "...": so a huge value never comes back whole
+        long = "x" * 100000
+        cut = "'" + "x" * 59 + "..."
+        big = 10 ** 100
+        rows = [(change(set_to(long, 1)), f"a saved case holds {cut}, which is not one of its parts"),
+                (raw('{"' + long + '": 1, "' + long + '": 2}'), f"a saved case holds each key once in each object, got {cut} twice"),
+                (change(set_to("riddles", 0, [long, "x"])), f"the riddle for {cut} must be an object, got text"),
+                (change(set_to("riddles", 0, 1, long, 1)), "the riddle for 'Amber' holds " + cut + ", which is not one of its parts"),
+                (change(set_to("format", big)), f"the case is saved in format {str(big)[:60]}..., and only format 1 can be read"),
+                (change(set_to("made_with", "clues", big)), f"made_with says {str(big)[:60]}... clues, and the case holds 3"),
+                (change(set_to("made_with", "shape", [big] * 4)), f"made_with says the shape {repr([big] * 4)[:60]}..., and the board's"),
+                (change(set_to("made_with", "riddles", [big, big + 1])), f"the case holds 1 riddle clue, outside made_with's {str(big)[:60]}... to "
+                                                                        f"{str(big + 1)[:60]}..."),
+                (change(set_to("killer", "Z" + long)), "the killer, 'Z" + "x" * 150),
+                (change(set_to("rules", 1, 2, "AB" * 50000)), "letter set "),
+                (change(set_to("rules", 1, 2, list(range(100000)))), "value must be letters, got [0, 1, 2, ")]
+        for text, start in rows:
+            with self.subTest(start[:40]):
+                with self.assertRaises(ValueError) as refused:
+                    casefile.load(text())
+                said = str(refused.exception)
+                self.assertTrue(said.startswith(start), said[:300])
+                self.assertLessEqual(len(said), 203)
+                self.assertIn("...", said)
 
     def test_the_proof_has_the_last_word(self):
         swapped = list(SMALL.names)

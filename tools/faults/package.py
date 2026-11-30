@@ -209,6 +209,16 @@ and #9). They carry the tag `u12` for the work unit. The AI coding assistant
 planted them against its own change: one or more for each case its tests hold.
 Written again for this change: E516, as the review page names the new files
 beside the clues' own.
+
+E772 and on, tag `u12r`, came from the first review of that unit; the AI coding
+assistant planted them against its own fixes, one or more for each new test
+case: nesting counted before a saved case is parsed, what a message quotes cut
+short, each name held to the board's spelling, every file the command reads held
+to 1 MiB and read once, the board size the command builds or reads, -o written
+through a file of its own, standard output and standard error that cannot be
+written, the escapes on each line the terminal is shown, and a rebuild held to
+every option and every part of the case. Written again for those changes: E692,
+E693 and E697, and those that quote the lines the fixes moved.
 """
 
 E, W, R, J, T = ("src/wrong_person/engine.py", "src/wrong_person/wording.py", "README.md",
@@ -2490,10 +2500,10 @@ FAULTS = [
      [(CF, "    return hashlib.sha256(data).hexdigest()\n", "    return hashlib.sha256(data).hexdigest().upper()\n")]),
     ("E692 [u12] bytes are read as Latin-1, not UTF-8",
      RF + "test_each_wrong_saved_text_is_refused",
-     [(CF, 'text = bytes(text).decode("utf-8")', 'text = bytes(text).decode("latin-1")')]),
-    ("E693 [u12] text nested too deeply meets Python's own error",
+     [(CF, 'text = data.decode("utf-8")', 'text = data.decode("latin-1")')]),
+    ("E693 [u12] text nested too deeply is not refused before it is parsed",
      RF + "test_each_wrong_saved_text_is_refused",
-     [(CF, "    except (ValueError, RecursionError) as error:       # not JSON", "    except ValueError as error:       # not JSON")]),
+     [(CF, '    _nesting(data, "a saved case")\n', "")]),
     ("E694 [u12] a riddle that is not a pair meets Python's own words",
      RF + "test_each_wrong_saved_text_is_refused",
      [(CF, "    if not isinstance(pair, list) or len(pair) != 2:\n", "    if not isinstance(pair, list):\n")]),
@@ -2505,7 +2515,7 @@ FAULTS = [
      [(CF, "                                tuple(marks[\"keep_off\"]), marks[\"who\"])", "                                marks[\"keep_off\"], marks[\"who\"])")]),
     ("E697 [u12] bytes in a bytearray are not read",
      ST + "test_load_gives_back_what_save_wrote",
-     [(CF, "    if isinstance(text, (bytes, bytearray)):\n        try:", "    if isinstance(text, bytes):\n        try:")]),
+     [(CF, "    if isinstance(text, (bytes, bytearray)):\n        data =", "    if isinstance(text, bytes):\n        data =")]),
     ("E698 [u12] one riddle clue is told as clues",
      RF + "test_each_wrong_saved_text_is_refused",
      [(CF, "riddle clue{'' if said == 1 else 's'}", "riddle clues")]),
@@ -2729,4 +2739,56 @@ FAULTS = [
     ("E771 [u12] the README shows check saying what it does not say",
      CK + "test_the_readme_shows_what_check_prints",
      [(R, "case1.json: proved, and rebuilt the same from seed 1\n", "case1.json: proved and rebuilt from seed 1\n")]),
+    # ---- u12r: the first review of the saved case and its command
+    ("E772 [u12r] nesting is counted only in brackets, not in braces",
+     RF + "test_each_wrong_saved_text_is_refused",
+     [(CF, 'depth += 1 if bracket in b"[{" else -1', 'depth += 1 if bracket == b"[" else 0 if bracket in b"{}" else -1')]),
+    ("E773 [u12r] the limit of nesting is 31",
+     RF + "test_each_wrong_saved_text_is_refused",
+     [(CF, "        if depth > _DEEPEST:", "        if depth >= _DEEPEST:")]),
+    ("E774 [u12r] brackets in a string are counted as nesting",
+     RF + "test_brackets_in_a_string_are_not_counted_as_nesting",
+     [(CF, '    for bracket in _BRACKET.findall(_STRING.sub(b"", data)):', "    for bracket in _BRACKET.findall(data):")]),
+    ("E775 [u12r] an escaped quote is taken as the end of a string",
+     RF + "test_each_wrong_saved_text_is_refused",
+     [(CF, """_STRING = re.compile(rb'"[^"\\\\]*(?:\\\\.[^"\\\\]*)*"', re.DOTALL)""", """_STRING = re.compile(rb'"[^"]*"', re.DOTALL)""")]),
+    ("E776 [u12r] text given as str is not counted for nesting",
+     RF + "test_each_wrong_saved_text_is_refused",
+     [(CF, '        data = text.encode("utf-8", "surrogatepass")', '        data = b""')]),
+    ("E777 [u12r] what a message quotes is not cut",
+     RF + "test_what_a_message_quotes_is_cut_short",
+     [(CF, "    return _cut(repr(value), _QUOTED)", "    return repr(value)")]),
+    ("E778 [u12r] a cut message loses the mark that it was cut",
+     RF + "test_what_a_message_quotes_is_cut_short",
+     [(CF, '    return text if len(text) <= most else text[:most] + "..."', "    return text[:most]")]),
+    ("E779 [u12r] a format too long is quoted whole",
+     RF + "test_what_a_message_quotes_is_cut_short",
+     [(CF, "format {_cut(str(data['format']), _QUOTED)}", "format {data['format']}")]),
+    ("E780 [u12r] made_with's count of clues is quoted whole",
+     RF + "test_what_a_message_quotes_is_cut_short",
+     [(CF, "made_with says {_cut(str(made['clues']), _QUOTED)} clues", "made_with says {made['clues']} clues")]),
+    ("E781 [u12r] made_with's shape is quoted whole",
+     RF + "test_what_a_message_quotes_is_cut_short",
+     [(CF, "the shape {_cut(str(made['shape']), _QUOTED)}", "the shape {made['shape']}")]),
+    ("E782 [u12r] made_with's quota is quoted whole",
+     RF + "test_what_a_message_quotes_is_cut_short",
+     [(CF, 'f"{_cut(str(low), _QUOTED)} to {_cut(str(high), _QUOTED)}")', 'f"{low} to {high}")')]),
+    ("E783 [u12r] the engine's and the proof's words are passed on whole",
+     RF + "test_what_a_message_quotes_is_cut_short",
+     [(CF, "        raise ValueError(_cut(str(error), _PASSED)) from error", "        raise")]),
+    ("E784 [u12r] a name the board spells otherwise is taken",
+     RF + "test_a_name_must_be_spelled_as_on_the_board",
+     [(CF, "        if name not in spelled:", "        if name.upper() not in {name.upper() for name in spelled}:")]),
+    ("E785 [u12r] the killer is not held to the board's spelling",
+     RF + "test_a_name_must_be_spelled_as_on_the_board",
+     [(CF, '    named = [("killer", case.killer), ("victim", case.victim)', '    named = [("victim", case.victim)')]),
+    ("E786 [u12r] a riddle's name is not held to the board's spelling",
+     RF + "test_a_name_must_be_spelled_as_on_the_board",
+     [(CF, '    named += [(f"riddles: the name of riddle {at}", name) for at, (name, _) in enumerate(case.riddles, 1)]\n', "")]),
+    ("E787 [u12r] a rule's name is not held to the board's spelling",
+     RF + "test_a_name_must_be_spelled_as_on_the_board",
+     [(CF, 'for at, rule in enumerate(case.rules, 1) if rule.match == "is"]', 'for at, rule in enumerate(case.rules, 1) if rule.match == "was"]')]),
+    ("E788 [u12r] the riddles and the rules are counted from 0",
+     RF + "test_a_name_must_be_spelled_as_on_the_board",
+     [(CF, "name) for at, (name, _) in enumerate(case.riddles, 1)]", "name) for at, (name, _) in enumerate(case.riddles)]")]),
 ]
