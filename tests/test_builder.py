@@ -391,8 +391,31 @@ class BuildBoard(unittest.TestCase):
             self.assertEqual(builder.build_board(no_victim, seed).riddles[0], ("Gus", riddle("three")), seed)
 
 
+# A riddle table and a name pool made by hand, for boards of twelve that take a thousandth of a second
+TINY_TABLE = {name: [riddle(f"the one called number {at}")] for at, name in enumerate("Amos Bert Cora Dina Ezra Finn Gail Hugo".split())}
+TINY_POOL = "Nell Otto Pia Quin Rosa Saul Tess Umar Vera Wade Xena Yuri Zane".split()
+TINY_0_TO_4 = "43e11a053be20ec631ba027b8cac46ae96d5508994ebe2a805c85125cc24e24e"      # seeds 0 to 4's tiny boards: the SHA-256 of their digests, one a line
+
+
 class ByHand(unittest.TestCase):
     """Small things made by hand: quick, so they are the first a fault meets."""
+
+    def refused(self, message, *args, **options):
+        with self.assertRaises(ValueError) as refused:
+            builder.build_board(*args, **options)
+        self.assertEqual(str(refused.exception), message)
+
+    def test_a_tiny_board_is_the_same_on_every_python(self):
+        boards = [builder.build_board(TINY_TABLE, seed, shape=(1, 1, 3, 4), names=TINY_POOL) for seed in range(5)]
+        self.assertEqual(hashlib.sha256("\n".join(map(digest, boards)).encode()).hexdigest(), TINY_0_TO_4)
+
+    def test_a_tiny_board_that_cannot_be_made_says_why(self):
+        self.refused("killer_initial: no name starting with Q can go on this board", TINY_TABLE, 0, shape=(1, 1, 2, 5),
+                     killer_initial="Q", names=["Nell", "Otto", "Pia", "Rosa"])
+        self.refused("the name pool has 3 names left for 6 places", TINY_TABLE, 0, shape=(1, 1, 3, 4), names=TINY_POOL[:3])
+        no_victim = {name: [riddle("x", victim=False)] for name in TINY_TABLE}
+        self.refused("the riddle table has no riddle for US at easy that may name a victim", no_victim, 0, shape=(1, 1, 3, 4),
+                     names=TINY_POOL)
 
     def test_extras_below_zero_is_told_as_the_number(self):
         for extras, got in ((-1, "-1"), (True, "bool"), (1.0, "float")):
