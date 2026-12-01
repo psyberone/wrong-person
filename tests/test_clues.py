@@ -722,5 +722,109 @@ class MakeCase(unittest.TestCase):
             self.assertIs(clues.prove(made), made)
 
 
+# A board of sixteen for walks given by hand: Ann did it, Bob is arrested, the last is the victim
+SIXTEEN = engine.Board([f"N{chr(65 + i)}" for i in range(16)], (1, 1, 1, 16))
+
+
+def sixteen(*at):
+    return sum(1 << i for i in at)
+
+
+class ByHand(unittest.TestCase):
+    """The walk, the fit and the shuffle on small things made by hand: quick, so they are the first a fault meets."""
+
+    def test_a_fit_is_a_whole_number_rounded_down(self):
+        # 3 kept of 10 with 2 to go: 3 ** 2 against 2 * 10, so the ratio is 20 / 9, and no exact fraction
+        self.assertEqual(clues._fit(3, 10, 2, False), 20 * clues._SCALE // 9)
+        self.assertIs(type(clues._fit(3, 10, 2, False)), int)
+        self.assertEqual(clues._fit(3, 10, 2, True), 20 * 4 ** 2 * clues._SCALE // (9 * 5 ** 2))
+
+    def test_a_clue_at_the_edge_of_the_best_is_among_them(self):
+        # 16 suspects, 2 clues to go: keeping 7 fits best; keeping 9 is (9 / 7) ** 2 off it, which is WITHIN exactly
+        setup = builder.Setup(SIXTEEN, "NA", "NP", "NB", (), 0)
+        seven = (letter("name", "A", False), sixteen(*range(7)))         # clues against: no bonus to round
+        nine = (letter("line", "B", False), sixteen(*range(9)))
+        last = (letter("page", "C", False), sixteen(0, 1, *range(9, 15)))
+        self.assertEqual(clues._fit(9, 16, 2, False) * clues.WITHIN[1] ** 2, clues._fit(7, 16, 2, False) * clues.WITHIN[0] ** 2)
+        rules, masks = zip(seven, nine, last)
+        firsts = {clues._walk(setup, rules, masks, 2, random.Random(seed), riddles=(0, 0))[0] for seed in range(32)}
+        self.assertIn(1, firsts)
+
+    def test_a_clue_that_strikes_only_the_victim_is_never_taken(self):
+        # on a board of three, the clue that leaves the killer and the arrested person strikes the victim alone
+        setup = builder.Setup(engine.Board(["Ann", "Bob", "Hal"], (1, 1, 1, 3)), "Ann", "Hal", "Bob", (), 0)
+        rule = letter("name", "A")
+        for k in (1, 2):
+            self.assertIsNone(clues._walk(setup, (rule,), (0b011,), k, random.Random(0), riddles=(0, 0)))
+
+    def test_one_crime_word_of_two_letters_or_more_at_most(self):
+        an, be = engine.Rule("name", "contains", "AN"), engine.Rule("line", "contains", "BE")
+        a, b = letter("name", "A"), letter("line", "B")
+        strikes = (drops("Cal", "Dee", "Eve"), drops("Fay", "Gus", "Hal"))
+        for seed in range(8):
+            self.assertIsNone(walk(list(zip((an, be), strikes)), 2, seed), seed)
+            self.assertEqual(sorted(walk(list(zip((an, b), strikes)), 2, seed)), [0, 1])
+            self.assertEqual(sorted(walk(list(zip((a, be), strikes)), 2, seed)), [0, 1])
+        # nor after a clue of one letter between them
+        three = [(an, drops("Cal", "Dee")), (letter("page", "C"), drops("Eve", "Fay")), (be, drops("Gus", "Hal"))]
+        for seed in range(8):
+            self.assertIsNone(walk(three, 3, seed), seed)
+
+    def test_a_riddle_clue_about_the_arrested_person_is_never_taken(self):
+        for value in ("Bob", "bob", "BOB"):
+            self.assertIsNone(walk([(engine.Rule("near", "is", value, False), keeps("Ann", "Bob"))], 1, riddles=(0, 1)))
+        self.assertEqual(walk([(engine.Rule("near", "is", "Cal", False), keeps("Ann", "Bob"))], 1, riddles=(0, 1)), [0])
+
+    def test_a_mask_holds_the_board_and_no_more(self):
+        rules = clues.candidates(SMALL, [])
+        masks = clues._masks(SMALL, rules)
+        everyone = (1 << len(SMALL)) - 1
+        for rule, mask in zip(rules, masks):
+            self.assertEqual(mask & ~everyone, 0, rule)
+            self.assertGreaterEqual(mask, 0, rule)
+        for rule, mask in zip(rules, masks):
+            if not rule.positive:
+                self.assertEqual(mask, everyone & ~masks[rules.index(dataclasses.replace(rule, positive=True))], rule)
+
+
+class Spied(unittest.TestCase):
+    """make_case seen from inside: what it hands the walk, and how it shuffles what the walk gives back."""
+
+    def spy(self, seed):
+        walks, real = [], clues._walk
+
+        def watched(setup, rules, masks, k, rng, **options):
+            chosen = real(setup, rules, masks, k, rng, **options)
+            walks.append((setup, rules, masks, None if chosen is None else list(chosen), rng.getstate()))
+            return chosen
+        with mock.patch.object(clues, "_walk", watched):
+            case = clues.make_case(shipped_table(), seed)
+        return case, walks
+
+    def test_the_walk_is_handed_only_rules_true_of_the_killer_and_the_arrested_person(self):
+        case, walks = self.spy(1)
+        for setup, rules, masks, _, _ in walks:
+            both = 1 << setup.board.index(setup.killer) | 1 << setup.board.index(setup.decoy)
+            self.assertTrue(all(mask & both == both for mask in masks))
+            everyone = clues.candidates(setup.board, [name for name, _ in setup.riddles if name != setup.decoy])
+            whole = clues._masks(setup.board, everyone)
+            self.assertEqual(rules, tuple(rule for rule, mask in zip(everyone, whole) if mask & both == both))
+
+    def test_the_clues_are_shuffled_with_the_same_random(self):
+        moved = 0
+        for seed in range(6):
+            case, walks = self.spy(seed)
+            _, rules, _, chosen, state = walks[-1]
+            rng = random.Random()
+            rng.setstate(state)
+            order = list(chosen)
+            for at in range(len(order) - 1, 0, -1):
+                other = builder._below(rng, at + 1)
+                order[at], order[other] = order[other], order[at]
+            self.assertEqual(case.rules[:-1], tuple(rules[at] for at in order), seed)
+            moved += order[:2] != chosen[:2]
+        self.assertGreater(moved, 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

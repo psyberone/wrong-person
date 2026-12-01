@@ -275,6 +275,63 @@ OVER = [("names", set_to("names", ["Michael"] * 401), "names must be a list of n
 REFUSED += [(f"{key} over its most", change(edit), f"{says}, and a saved case holds at most {most}") for key, edit, says, most in OVER]
 
 
+def between(first, last):
+    """The rows of REFUSED from the one labelled `first` to the one labelled `last`, both kept."""
+    labels = [label for label, _, _ in REFUSED]
+    return REFUSED[labels.index(first):labels.index(last) + 1]
+
+
+# REFUSED in parts, each read by a test of its own as well: quick tests, so a fault meets them first under mutmut
+NESTED = [row for row in REFUSED if "nested" in row[0] or "side by side" in row[0]]
+PARTS = {"text": [row for row in between("not text", "not an object") if row not in NESTED],
+         "nested": NESTED,
+         "parts": between("an unknown key", "tables as text"),
+         "riddles": between("a riddle that is not a pair", "a riddle's note as a number"),
+         "made_with and tables": between("made_with missing an option", "a digest as a number"),
+         "held together": between("a rule of three parts", "riddle clues below the quota"),
+         "missing or over": REFUSED[[label for label, _, _ in REFUSED].index("riddle clues below the quota") + 1:]}
+
+
+class Refused(unittest.TestCase):
+    """REFUSED, part by part."""
+
+    def each(self, part):
+        for label, text, start in PARTS[part]:
+            with self.subTest(label):
+                with self.assertRaises(ValueError) as refused:
+                    casefile.load(text())
+                self.assertTrue(str(refused.exception).startswith(start), str(refused.exception)[:300])
+
+    def test_the_parts_are_the_whole(self):
+        self.assertEqual(sorted(label for rows in PARTS.values() for label, _, _ in rows), sorted(label for label, _, _ in REFUSED))
+
+    def test_text_that_is_not_a_saved_case(self):
+        self.each("text")
+
+    def test_text_nested_too_deeply(self):
+        self.each("nested")
+
+    def test_a_part_of_the_wrong_kind(self):
+        self.each("parts")
+
+    def test_a_riddle_of_the_wrong_kind(self):
+        self.each("riddles")
+
+    def test_made_with_or_tables_of_the_wrong_kind(self):
+        self.each("made_with and tables")
+
+    def test_a_case_that_does_not_hold_together(self):
+        self.each("held together")
+
+    def test_a_part_missing_or_a_list_over_its_most(self):
+        self.each("missing or over")
+
+    def test_a_key_twice_is_the_first_written_twice(self):
+        with self.assertRaises(ValueError) as refused:
+            casefile.load('{"a": 1, "b": 1, "a": 2, "b": 2}')
+        self.assertEqual(str(refused.exception), "a saved case holds each key once in each object, got 'a' twice")
+
+
 class Refusals(unittest.TestCase):
     """load refuses what is not a saved case of this format, naming what is wrong; and nothing unproved gets through."""
 

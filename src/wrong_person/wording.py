@@ -240,7 +240,7 @@ def _riddles_from_bytes(data, name="riddles.json"):
     def remember(pairs):
         outermost[:] = pairs        # an object ends after all it holds, so the last one seen is the file's own
         made = dict(pairs)
-        if len(made) < len(pairs):  # a key written more than once: kept with the object, so its id stays its own
+        if len(made) != len(pairs):  # a key written more than once: kept with the object, so its id stays its own
             keys = [key for key, _ in pairs]
             repeats[id(made)] = (made, [key for key in made if keys.count(key) > 1])
         return made

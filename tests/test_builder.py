@@ -148,6 +148,7 @@ class FromBytes(unittest.TestCase):
     def test_what_is_not_bytes_is_refused(self):
         self.assertEqual(self.refusal(wording._riddles_from_bytes, "{}"), "a riddle table must be bytes, got str")
         self.assertEqual(self.refusal(builder._names_from_bytes, None), "a name pool must be bytes, got NoneType")
+        self.assertEqual(self.refusal(builder._names_from_bytes, '{"names": []}'), "a name pool must be bytes, got str")
         self.assertEqual(builder._names_from_bytes(bytearray(b'{"names": ["Ann"]}')), ("Ann",))
 
 
@@ -388,6 +389,36 @@ class BuildBoard(unittest.TestCase):
         no_victim["Gus"] = [riddle("two", victim=False), riddle("three")]
         for seed in range(1, 11):          # and the victim's riddle is the one that may name a victim
             self.assertEqual(builder.build_board(no_victim, seed).riddles[0], ("Gus", riddle("three")), seed)
+
+
+class ByHand(unittest.TestCase):
+    """Small things made by hand: quick, so they are the first a fault meets."""
+
+    def test_extras_below_zero_is_told_as_the_number(self):
+        for extras, got in ((-1, "-1"), (True, "bool"), (1.0, "float")):
+            with self.assertRaises(ValueError) as refused:
+                builder.build_board({}, 1, extras=extras)
+            self.assertEqual(str(refused.exception), f"extras must be a whole number 0 or more, got {got}")
+
+    def test_the_people_of_the_table_are_taken_in_the_order_of_their_plain_names(self):
+        # \u00c9 sorts after Z as it is written, and before it in plain letters: the draw is the same either way
+        pool = ["Ann", "Bob", "Cal"]
+        for seed in range(8):
+            accented = builder.build_board({"Zoe": [riddle("the last")], "\u00c9mile": [riddle("the first")]}, seed,
+                                           names=pool, shape=(1, 1, 1, 4), extras=0)
+            plain_ = builder.build_board({"Zoe": [riddle("the last")], "Emile": [riddle("the first")]}, seed,
+                                         names=pool, shape=(1, 1, 1, 4), extras=0)
+            self.assertEqual((accented.victim, accented.decoy), (plain_.victim, plain_.decoy), seed)
+
+    def test_a_draw_is_below_its_count_whatever_random_gives(self):
+        class Fixed:
+            def __init__(self, value):
+                self.value = value
+
+            def random(self):
+                return self.value
+        for value, n, at in ((0.0, 3, 0), (0.5, 3, 1), (0.999, 3, 2), (1.0, 3, 2), (1.0, 1, 0)):
+            self.assertEqual(builder._below(Fixed(value), n), at, (value, n))
 
 
 if __name__ == "__main__":

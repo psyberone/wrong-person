@@ -1160,5 +1160,14 @@ class Show(Made):
         self.assertTrue(run(["show", path])[1].startswith("The caf\u00e9 owner was found dead. "))
 
 
+class ByHand(unittest.TestCase):
+    """Small things made by hand: quick, so they are the first a fault meets."""
+
+    def test_why_is_the_system_s_words_or_else_the_error_s_own(self):
+        self.assertEqual(cli._why(OSError(errno.ENOSPC, "No space left on device")), "No space left on device")
+        self.assertEqual(cli._why(OSError("no words from the system")), "no words from the system")
+        self.assertEqual(cli._why(ValueError("held back")), "held back")
+
+
 if __name__ == "__main__":
     unittest.main()
