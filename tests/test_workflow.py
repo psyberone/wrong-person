@@ -79,7 +79,9 @@ COMMANDS = {
                 '    sys.exit(f"the package came from {found}, not from the installed wheel in {home}")\n'
                 'print(f"testing the installed package at {found}")\n'
                 "PY\n"
-                '"$RUNNER_TEMP/clean/bin/python" -m unittest discover -s tests\n'],
+                '"$RUNNER_TEMP/clean/bin/python" -m unittest discover -s tests\n'
+                '"$RUNNER_TEMP/clean/bin/wrong-person" case 1 -o "$RUNNER_TEMP/c.json"\n'
+                '"$RUNNER_TEMP/clean/bin/wrong-person" check "$RUNNER_TEMP/c.json"\n'],
     "mutation": [INSTALL,
                  "python -m mutmut run\n"
                  "python -m mutmut export-cicd-stats\n",

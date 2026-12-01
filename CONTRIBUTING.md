@@ -96,6 +96,8 @@ if home not in found.parents:
 print(f"testing the installed package at {found}")
 PY
 "$check/clean/bin/python" -m unittest discover -s tests
+"$check/clean/bin/wrong-person" case 1 -o "$check/c.json"
+"$check/clean/bin/wrong-person" check "$check/c.json"
 )
 ```
 
@@ -106,7 +108,9 @@ starts from a fresh copy and your folder does not: a build leaves `build/` and
 `src/wrong_person.egg-info/` behind (git ignores both), and the next build packs
 what they remember, so a wheel could pass here with a file in it that GitHub's
 wheel would lack. Building the wheel alone proves little: the job is there for
-a wheel that builds and then lacks its data file.
+a wheel that builds and then lacks its data file. Its last two lines run the
+command the wheel installs: they make case 1 into a new file and check it,
+which proves it and builds it again.
 
 If you change `.github/workflows/checks.yml`, run
 [`actionlint`](https://github.com/rhysd/actionlint) on it by hand as well. It is

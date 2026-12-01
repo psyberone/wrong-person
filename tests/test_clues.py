@@ -3,7 +3,6 @@
 Run from the repository root:  PYTHONPATH=src python3 -m unittest discover -s tests -v
 """
 import dataclasses
-import functools
 import hashlib
 import json
 import os
@@ -13,16 +12,17 @@ import unittest
 from unittest import mock
 
 from wrong_person import builder, clues, engine, wording
+import per_mutant
 
 
-@functools.lru_cache(maxsize=None)
+@per_mutant.cache
 def shipped_table():
     """The shipped riddle table, read when a test first asks and not when this file is imported, so a broken table fails
     the tests that read it and leaves the rest of this file to run."""
     return wording.load_riddles()
 
 
-@functools.lru_cache(maxsize=None)
+@per_mutant.cache
 def chapter():
     """Seed 1's chapter, built when a test first asks."""
     return builder.build_board(shipped_table(), 1)
@@ -475,7 +475,7 @@ def sweep(seeds):
     return range(seeds // 10 if "MUTANT_UNDER_TEST" in os.environ else seeds)
 
 
-@functools.lru_cache(maxsize=None)
+@per_mutant.cache
 def seed_1():
     """Seed 1's case at the defaults, made once, in the first test that asks: a fault that stops make_case fails that test."""
     return clues.make_case(shipped_table(), 1)
@@ -520,6 +520,22 @@ class MakeCase(unittest.TestCase):
             for under in ("stats", "", "fail", "wrong_person.clues.x_make_case__mutmut_1"):
                 os.environ["MUTANT_UNDER_TEST"] = under
                 self.assertEqual((sweep(200), sweep(20)), (range(20), range(2)), under)
+
+    def test_no_cached_result_is_carried_from_one_mutant_to_another(self):
+        # mutmut forks each mutant's run from the run that filled the caches: a result kept under one mutant, or under
+        # none, is made again under another
+        made = []
+        counted = per_mutant.cache(lambda seed: made.append(seed) or len(made))
+        with mock.patch.dict(os.environ):
+            os.environ.pop("MUTANT_UNDER_TEST", None)
+            self.assertEqual((counted(1), counted(1)), (1, 1))
+            for under in ("stats", "wrong_person.clues.x_make_case__mutmut_1", "wrong_person.clues.x_make_case__mutmut_2"):
+                os.environ["MUTANT_UNDER_TEST"] = under
+                self.assertEqual((counted(1), counted(1)), (len(made), len(made)), under)
+        self.assertEqual(made, [1, 1, 1, 1])
+        for cached in (shipped_table, chapter, seed_1):     # this file's caches are all kept so
+            self.assertTrue(hasattr(cached, "__wrapped__") and cached.__module__ == __name__ and
+                            cached.__code__ is per_mutant.cache(lambda: 0).__code__, cached.__name__)
 
     def test_every_seed_builds_a_proved_case(self):
         for options in ({"shape": (1, 2, 6, 4)}, {"shape": (2, 2, 6, 4)}, {"clues": 4}, {"clues": 7}):
@@ -704,6 +720,185 @@ class MakeCase(unittest.TestCase):
             self.assertEqual(sum(rule.match == "is" for rule in case.rules[:-1]), 2, seed)
             made = again(case)
             self.assertIs(clues.prove(made), made)
+
+
+# A board of sixteen for walks given by hand: Ann did it, Bob is arrested, the last is the victim
+SIXTEEN = engine.Board([f"N{chr(65 + i)}" for i in range(16)], (1, 1, 1, 16))
+
+
+def sixteen(*at):
+    return sum(1 << i for i in at)
+
+
+# A riddle table and a name pool made by hand, for cases on a board of twelve that take a few thousandths of a second
+TINY_TABLE = {name: [wording.Riddle(f"the one called number {at}")]
+              for at, name in enumerate("Amos Bert Cora Dina Ezra Finn Gail Hugo".split())}
+TINY_POOL = "Nell Otto Pia Quin Rosa Saul Tess Umar Vera Wade Xena Yuri Zane".split()
+TINY = {"clues": 3, "riddles": (1, 1), "shape": (1, 1, 3, 4), "names": TINY_POOL}
+TINY_0_DIGEST = "b9174b1fc9a8c6f8f7f3270f59d77e8cd1e0b2daa8d56107229f03f615f24bf0"      # seed 0 of the tiny table, by digest below
+
+
+def tiny(seed, **options):
+    return clues.make_case(TINY_TABLE, seed, **dict(TINY, **options))
+
+
+class ByHand(unittest.TestCase):
+    """The walk, the fit and the shuffle on small things made by hand: quick, so they are the first a fault meets."""
+
+    def test_a_tiny_case_is_the_same_on_every_python(self):
+        case = tiny(0)
+        self.assertEqual(digest(case), TINY_0_DIGEST)
+        made = again(case)
+        self.assertIs(clues.prove(made), made)
+
+    def test_the_walks_by_hand_of_the_slower_tests(self):
+        # the walks by hand of the tests above that first walk whole chapters, on their own
+        cal = engine.Rule("near", "is", "Cal", False)
+        a, b = (letter("name", "A"), drops("Cal", "Dee")), (letter("line", "B"), drops("Eve", "Fay"))
+        two = [(engine.Rule("line", "is", "Dee", True), drops("Cal", "Dee")), b, (cal, drops("Gus", "Hal"))]
+        help_ = (letter("name", "HELP"), drops("Cal", "Dee"))
+        hands = (drops("Cal", "Dee"), drops("Eve", "Fay"), drops("Gus", "Hal"))
+        for seed in range(4):
+            self.assertIsNone(walk(two, 3, seed, riddles=(1, 1)))
+            self.assertEqual(sorted(walk(two, 3, seed, riddles=(2, 2))), [0, 1, 2])
+            self.assertEqual(sorted(walk([help_, b, (cal, drops("Gus", "Hal"))], 3, seed, riddles=(0, 1))), [0, 1, 2])
+            self.assertEqual(sorted(walk([a, b, (cal, drops("Gus", "Hal"))], 3, seed, riddles=(1, 2))), [0, 1, 2])
+
+            def three(*rules):
+                return walk(list(zip(rules, hands)), 3, seed)
+            self.assertEqual(sorted(three(letter("name", "A"), letter("name", "B"), letter("line", "C"))), [0, 1, 2])
+            self.assertIsNone(three(letter("name", "A"), letter("name", "B"), letter("name", "C")))
+            self.assertIsNone(three(letter("name", "A"), letter("line", "A", False), letter("page", "C")))
+            self.assertIsNone(walk([(letter("name", "A"), drops("Cal", "Dee")), (letter("line", "B"), keeps("Ann", "Bob"))], 2, seed))
+            self.assertIsNone(walk([(letter("name", "A"), drops("Gus", "Hal")), (letter("line", "B"), keeps("Ann", "Bob", "Hal"))], 2, seed))
+            # the second clue keeps Cal, whom the first struck: the third need not strike Cal again
+            self.assertEqual(sorted(walk([(letter("name", "A"), drops("Cal", "Dee")), (letter("line", "B"), drops("Dee", "Eve")),
+                                          (letter("page", "C"), drops("Dee", "Fay", "Gus", "Hal"))], 3, seed)), [0, 1, 2])
+
+    def test_a_fit_is_a_whole_number_rounded_down(self):
+        # 3 kept of 10 with 2 to go: 3 ** 2 against 2 * 10, so the ratio is 20 / 9, and no exact fraction
+        self.assertEqual(clues._fit(3, 10, 2, False), 20 * clues._SCALE // 9)
+        self.assertIs(type(clues._fit(3, 10, 2, False)), int)
+        self.assertEqual(clues._fit(3, 10, 2, True), 20 * 4 ** 2 * clues._SCALE // (9 * 5 ** 2))
+
+    def test_a_clue_at_the_edge_of_the_best_is_among_them(self):
+        # 16 suspects, 2 clues to go: keeping 7 fits best; keeping 9 is (9 / 7) ** 2 off it, which is WITHIN exactly
+        setup = builder.Setup(SIXTEEN, "NA", "NP", "NB", (), 0)
+        seven = (letter("name", "A", False), sixteen(*range(7)))         # clues against: no bonus to round
+        nine = (letter("line", "B", False), sixteen(*range(9)))
+        last = (letter("page", "C", False), sixteen(0, 1, *range(9, 15)))
+        self.assertEqual(clues._fit(9, 16, 2, False) * clues.WITHIN[1] ** 2, clues._fit(7, 16, 2, False) * clues.WITHIN[0] ** 2)
+        rules, masks = zip(seven, nine, last)
+        firsts = {clues._walk(setup, rules, masks, 2, random.Random(seed), riddles=(0, 0))[0] for seed in range(32)}
+        self.assertIn(1, firsts)
+
+    def test_a_clue_that_strikes_only_the_victim_is_never_taken(self):
+        # on a board of three, the clue that leaves the killer and the arrested person strikes the victim alone
+        setup = builder.Setup(engine.Board(["Ann", "Bob", "Hal"], (1, 1, 1, 3)), "Ann", "Hal", "Bob", (), 0)
+        rule = letter("name", "A")
+        for k in (1, 2):
+            self.assertIsNone(clues._walk(setup, (rule,), (0b011,), k, random.Random(0), riddles=(0, 0)))
+
+    def test_one_crime_word_of_two_letters_or_more_at_most(self):
+        an, be = engine.Rule("name", "contains", "AN"), engine.Rule("line", "contains", "BE")
+        a, b = letter("name", "A"), letter("line", "B")
+        strikes = (drops("Cal", "Dee", "Eve"), drops("Fay", "Gus", "Hal"))
+        for seed in range(8):
+            self.assertIsNone(walk(list(zip((an, be), strikes)), 2, seed), seed)
+            self.assertEqual(sorted(walk(list(zip((an, b), strikes)), 2, seed)), [0, 1])
+            self.assertEqual(sorted(walk(list(zip((a, be), strikes)), 2, seed)), [0, 1])
+        # nor after a clue of one letter between them
+        three = [(an, drops("Cal", "Dee")), (letter("page", "C"), drops("Eve", "Fay")), (be, drops("Gus", "Hal"))]
+        for seed in range(8):
+            self.assertIsNone(walk(three, 3, seed), seed)
+
+    def test_a_riddle_clue_about_the_arrested_person_is_never_taken(self):
+        for value in ("Bob", "bob", "BOB"):
+            self.assertIsNone(walk([(engine.Rule("near", "is", value, False), keeps("Ann", "Bob"))], 1, riddles=(0, 1)))
+        self.assertEqual(walk([(engine.Rule("near", "is", "Cal", False), keeps("Ann", "Bob"))], 1, riddles=(0, 1)), [0])
+
+    def test_a_mask_holds_the_board_and_no_more(self):
+        rules = clues.candidates(SMALL, [])
+        masks = clues._masks(SMALL, rules)
+        everyone = (1 << len(SMALL)) - 1
+        for rule, mask in zip(rules, masks):
+            self.assertEqual(mask & ~everyone, 0, rule)
+            self.assertGreaterEqual(mask, 0, rule)
+        of = dict(zip(rules, masks))
+        for rule, mask in of.items():
+            if not rule.positive:
+                self.assertEqual(mask, everyone & ~of[dataclasses.replace(rule, positive=True)], rule)
+
+
+class Spied(unittest.TestCase):
+    """make_case seen from inside: what it hands the walk, and how it shuffles what the walk gives back."""
+
+    def spy(self, seed):
+        walks, real = [], clues._walk
+
+        def watched(setup, rules, masks, k, rng, **options):
+            chosen = real(setup, rules, masks, k, rng, **options)
+            walks.append((setup, rules, masks, None if chosen is None else list(chosen), rng.getstate()))
+            return chosen
+        with mock.patch.object(clues, "_walk", watched):
+            case = tiny(seed)
+        return case, walks
+
+    def test_the_walk_is_handed_only_rules_true_of_the_killer_and_the_arrested_person(self):
+        case, walks = self.spy(1)
+        self.assertEqual(len(case.rules), 4)            # three clues: the low end of the count, built
+        for setup, rules, masks, _, _ in walks:
+            both = 1 << setup.board.index(setup.killer) | 1 << setup.board.index(setup.decoy)
+            self.assertTrue(all(mask & both == both for mask in masks))
+            everyone = clues.candidates(setup.board, [name for name, _ in setup.riddles if name != setup.decoy])
+            whole = clues._masks(setup.board, everyone)
+            self.assertEqual(rules, tuple(rule for rule, mask in zip(everyone, whole) if mask & both == both))
+
+    def test_the_clues_are_shuffled_with_the_same_random(self):
+        moved = 0
+        for seed in range(10):
+            case, walks = self.spy(seed)
+            _, rules, _, chosen, state = walks[-1]
+            rng = random.Random()
+            rng.setstate(state)
+            order = list(chosen)
+            for at in range(len(order) - 1, 0, -1):
+                other = builder._below(rng, at + 1)
+                order[at], order[other] = order[other], order[at]
+            self.assertEqual(case.rules[:-1], tuple(rules[at] for at in order), seed)
+            moved += order[:2] != chosen[:2]
+        self.assertGreater(moved, 0)
+
+    def test_every_way_to_no_case_on_a_tiny_board(self):
+        # MakeCase's test of the same name, on boards of the tiny table
+        small = builder.build_board(TINY_TABLE, 0, shape=(1, 1, 3, 4), names=TINY_POOL)
+
+        def falls_short(shorts):
+            calls = []
+
+            def stand_in(table, seed, **options):
+                calls.append(seed)
+                if len(calls) not in shorts:
+                    return small
+                raise ValueError(f"seed {seed}'s draw found only {len(calls) % 6} of the 6 people needed from the riddle "
+                                 "table for US at easy who can share a board; another seed may build one")
+            return stand_in
+        nothing = mock.patch.object(clues, "_walk", lambda *args, **options: None)
+        no_rules = mock.patch.object(clues, "candidates", lambda *args: ())      # nothing to walk on, quickly
+        for shorts, words in (((), "seed 2: no case was found on 30 boards with 200 walks on each"),
+                              ((7,), "seed 2: no case was found on 29 boards with 200 walks on each, and the draws for the "
+                                     "other 1 found too few people from the riddle table who can share a board"),
+                              (range(1, 31), "seed 2: on all 30 boards the riddle table gave too few people who can share "
+                               "a board, and no board was built; the last draw found only 0 of the 6 people needed from the "
+                               "riddle table for US at easy who can share a board")):
+            with mock.patch.object(builder, "build_board", falls_short(set(shorts))), nothing, no_rules:
+                with self.assertRaises(ValueError) as refused:
+                    tiny(2)
+                self.assertEqual(str(refused.exception), words)
+        with self.assertRaises(ValueError) as refused:
+            tiny(1, clues=7, riddles=(6, 6))
+        self.assertEqual(str(refused.exception), "riddles asks for at least 6 riddle clues, and a board names 5 people a "
+                         "clue may be about")
 
 
 if __name__ == "__main__":

@@ -32,7 +32,7 @@ import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
 
-from wrong_person import builder, clues, engine, wording
+from wrong_person import builder, casefile, cli, clues, engine, wording
 
 ROOT = Path(__file__).resolve().parents[1]
 REVIEW = ROOT / "REVIEW.md"
@@ -40,8 +40,8 @@ CONTRIBUTING = ROOT / "CONTRIBUTING.md"
 PACKAGE = Path(wording.__file__).resolve().parent         # src/wrong_person here, the installed package in the package job
 IN_THE_PACKAGE = "src/wrong_person/"
 ENDINGS = (".py", ".json", ".yml", ".yaml", ".md", ".toml")
-MODULES = {"engine": engine, "wording": wording, "builder": builder, "clues": clues}
-FUNCTION = re.compile(r"(engine|wording|builder|clues)(\.[A-Za-z_]\w*)+")
+MODULES = {"engine": engine, "wording": wording, "builder": builder, "clues": clues, "casefile": casefile, "cli": cli}
+FUNCTION = re.compile(r"(engine|wording|builder|clues|casefile|cli)(\.[A-Za-z_]\w*)+")
 SPAN = re.compile(r"`([^`\n]+(?:\n[^`\n]+)?)`")             # a span may run onto one more line
 LACKING = object()
 
@@ -230,7 +230,8 @@ class ReviewPage(unittest.TestCase):
         self.assertLessEqual({"engine.Board", "engine.case_from_json", "wording.load_riddles", "wording.sentence", "engine.holds",
                               "builder.build_board", "builder.load_names", "wording.name_problem", "wording.fold",
                               "clues.make_case", "clues.prove", "clues.candidates", "clues.Case", "clues.LETTER_SETS",
-                              "clues.CRIME_WORDS"}, functions(page))
+                              "clues.CRIME_WORDS", "casefile.save", "casefile.load", "casefile.digest", "casefile.Saved", "cli.main"},
+                             functions(page))
 
     def test_a_function_the_package_lacks_is_caught(self):
         self.assertEqual(unknown("`engine.case_from_text` and `wording.sentence`"), ["engine.case_from_text"])

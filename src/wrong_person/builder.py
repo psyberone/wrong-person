@@ -34,10 +34,19 @@ def load_names(path=None):
     breaks these is refused with a ValueError that starts with the file's name and
     gives every problem found. A path that is neither text nor a path (os.PathLike) is
     refused with a ValueError, and a file that cannot be opened raises Python's OSError.
+    The file is read once, and its bytes made into the pool by _names_from_bytes.
     """
     if path is not None and not isinstance(path, (str, os.PathLike)):
         raise ValueError(f"a name pool's path must be text or a path, got {_kind(path)}")
     path = Path(__file__).with_name("names.json") if path is None else Path(path)
+    return _names_from_bytes(path.read_bytes(), path.name)
+
+
+def _names_from_bytes(data, name="names.json"):
+    """A name pool from the bytes of its file, already read, told as the file `name` -> a tuple of names: what
+    load_names gives, or its refusal, word for word. What is not bytes is refused with a ValueError."""
+    if not isinstance(data, (bytes, bytearray)):
+        raise ValueError(f"a name pool must be bytes, got {_kind(data)}")
     keys = []
 
     def remember(pairs):
@@ -45,14 +54,14 @@ def load_names(path=None):
         return dict(pairs)
 
     try:
-        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=remember)
+        data = json.loads(wording._text_of(data), object_pairs_hook=remember)
     except (ValueError, RecursionError) as error:     # not UTF-8, not JSON, or nested too deeply
-        raise ValueError(f"{path.name}: {error}") from error
+        raise ValueError(f"{name}: {error}") from error
     if not isinstance(data, dict) or not isinstance(data.get("names"), list):
-        raise ValueError(f'{path.name}: a name pool is a JSON object with a list of names under "names"')
+        raise ValueError(f'{name}: a name pool is a JSON object with a list of names under "names"')
     if keys.count("names") > 1:                 # JSON would keep the last and say nothing
-        raise ValueError(f'{path.name}: "names" is written more than once')
-    return _pool(data["names"], path.name)
+        raise ValueError(f'{name}: "names" is written more than once')
+    return _pool(data["names"], name)
 
 
 def _pool(names, where):

@@ -2,17 +2,18 @@
 
 Run from the repository root:  PYTHONPATH=src python3 -m unittest discover -s tests -v
 """
-import functools
 import hashlib
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from wrong_person import builder, engine, wording
+import per_mutant
 
 
-@functools.lru_cache(maxsize=None)
+@per_mutant.cache
 def shipped_table():
     """The shipped riddle table, read when a test first asks and not when this file is imported, so a broken table fails
     the tests that read it and leaves the rest of this file to run."""
@@ -112,6 +113,82 @@ class Names(unittest.TestCase):
         for (a, b), twins in table:
             self.assertIs(builder.near_twins(a, b), twins, (a, b))
             self.assertIs(builder.near_twins(b, a), twins, (b, a))
+
+
+class FromBytes(unittest.TestCase):
+    """The loaders that take bytes already read: what the file loaders give, told as the file named."""
+
+    SHIPPED = Path(builder.__file__).parent
+
+    def refusal(self, read, *args):
+        with self.assertRaises(ValueError) as refused:
+            read(*args)
+        return str(refused.exception)
+
+    def test_the_shipped_bytes_give_the_shipped_table_and_pool(self):
+        self.assertEqual(wording._riddles_from_bytes((self.SHIPPED / "riddles.json").read_bytes()), shipped_table())
+        self.assertEqual(builder._names_from_bytes((self.SHIPPED / "names.json").read_bytes()), builder.load_names())
+
+    def test_a_refusal_is_told_as_the_file_named(self):
+        for read, default in ((wording._riddles_from_bytes, "riddles.json"), (builder._names_from_bytes, "names.json")):
+            with self.subTest(read.__name__):
+                self.assertTrue(self.refusal(read, b"{", "mine.json").startswith("mine.json: Expecting"))
+                self.assertTrue(self.refusal(read, b"[]").startswith(default + ": "))
+                self.assertTrue(self.refusal(read, b"\xff", "mine.json").startswith("mine.json: 'utf-8' codec can't decode byte 0xff"))
+                self.assertTrue(self.refusal(read, b"[" * 100000 + b"]" * 100000, "deep.json").startswith("deep.json: "))
+
+    def test_line_ends_are_read_as_a_file_s_are(self):
+        # "\r\n" and a lone "\r" are line ends, as when a file is opened as text: the line a refusal names is the same
+        for ends in (b"\r\n", b"\r", b"\n"):
+            with self.subTest(ends=ends):
+                said = self.refusal(wording._riddles_from_bytes, b"{" + ends + b'"Amos": [' + ends, "t.json")
+                self.assertTrue(said.startswith("t.json: Expecting value: line 3 column 1"), said)
+                said = self.refusal(builder._names_from_bytes, b"{" + ends + b'"names": [' + ends, "p.json")
+                self.assertTrue(said.startswith("p.json: Expecting value: line 3 column 1"), said)
+
+    def compared(self, read, data):
+        """How many times reading `data` compares two keys of its objects as text, and the refusal it gives.
+
+        Each key is handed on as text that counts its comparisons, so the count is the same on every run and machine:
+        a check that looks through every key for each key compares about n * n / 2 times, one that counts them once
+        a few times n."""
+        calls = [0]
+
+        class Counted(str):
+            __hash__ = str.__hash__
+
+            def __eq__(self, other):
+                calls[0] += 1
+                return str.__eq__(self, other)
+
+        loads = json.loads
+
+        def counted(text, object_pairs_hook):
+            return loads(text, object_pairs_hook=lambda pairs: object_pairs_hook([(Counted(k), v) for k, v in pairs]))
+        with mock.patch.object(json, "loads", counted):
+            said = self.refusal(read, data)
+        return calls[0], said
+
+    def test_keys_are_counted_in_one_pass(self):
+        n = 400
+        many = b", ".join(b'"N%d": []' % at for at in range(n))
+        # a table of n names, none twice: each name is looked for among the others once, not n times
+        calls, said = self.compared(wording._riddles_from_bytes, b"{" + many + b"}")
+        self.assertLess(calls, 20 * n, said[:80])      # n * n / 2 is 80000
+        # one riddle written with n keys, one of them twice
+        calls, said = self.compared(wording._riddles_from_bytes, b'{"Amos": [{' + many + b', "N7": 0}]}')
+        self.assertLess(calls, 20 * n, said[:80])      # n * n / 2 is 80000
+        self.assertIn("N7", said)
+        # a pool of n keys, "names" among them twice
+        calls, said = self.compared(builder._names_from_bytes, b'{"names": [], ' + many + b', "names": []}')
+        self.assertLess(calls, 20 * n, said[:80])      # n * n / 2 is 80000
+        self.assertEqual(said, 'names.json: "names" is written more than once')
+
+    def test_what_is_not_bytes_is_refused(self):
+        self.assertEqual(self.refusal(wording._riddles_from_bytes, "{}"), "a riddle table must be bytes, got str")
+        self.assertEqual(self.refusal(builder._names_from_bytes, None), "a name pool must be bytes, got NoneType")
+        self.assertEqual(self.refusal(builder._names_from_bytes, '{"names": []}'), "a name pool must be bytes, got str")
+        self.assertEqual(builder._names_from_bytes(bytearray(b'{"names": ["Ann"]}')), ("Ann",))
 
 
 class Boards(unittest.TestCase):
@@ -351,6 +428,59 @@ class BuildBoard(unittest.TestCase):
         no_victim["Gus"] = [riddle("two", victim=False), riddle("three")]
         for seed in range(1, 11):          # and the victim's riddle is the one that may name a victim
             self.assertEqual(builder.build_board(no_victim, seed).riddles[0], ("Gus", riddle("three")), seed)
+
+
+# A riddle table and a name pool made by hand, for boards of twelve that take a thousandth of a second
+TINY_TABLE = {name: [riddle(f"the one called number {at}")] for at, name in enumerate("Amos Bert Cora Dina Ezra Finn Gail Hugo".split())}
+TINY_POOL = "Nell Otto Pia Quin Rosa Saul Tess Umar Vera Wade Xena Yuri Zane".split()
+TINY_0_TO_4 = "43e11a053be20ec631ba027b8cac46ae96d5508994ebe2a805c85125cc24e24e"      # seeds 0 to 4's tiny boards: the SHA-256 of their digests, one a line
+
+
+class ByHand(unittest.TestCase):
+    """Small things made by hand: quick, so they are the first a fault meets."""
+
+    def refused(self, message, *args, **options):
+        with self.assertRaises(ValueError) as refused:
+            builder.build_board(*args, **options)
+        self.assertEqual(str(refused.exception), message)
+
+    def test_a_tiny_board_is_the_same_on_every_python(self):
+        boards = [builder.build_board(TINY_TABLE, seed, shape=(1, 1, 3, 4), names=TINY_POOL) for seed in range(5)]
+        self.assertEqual(hashlib.sha256("\n".join(map(digest, boards)).encode()).hexdigest(), TINY_0_TO_4)
+
+    def test_a_tiny_board_that_cannot_be_made_says_why(self):
+        self.refused("killer_initial: no name starting with Q can go on this board", TINY_TABLE, 0, shape=(1, 1, 2, 5),
+                     killer_initial="Q", names=["Nell", "Otto", "Pia", "Rosa"])
+        self.refused("the name pool has 3 names left for 6 places", TINY_TABLE, 0, shape=(1, 1, 3, 4), names=TINY_POOL[:3])
+        no_victim = {name: [riddle("x", victim=False)] for name in TINY_TABLE}
+        self.refused("the riddle table has no riddle for US at easy that may name a victim", no_victim, 0, shape=(1, 1, 3, 4),
+                     names=TINY_POOL)
+
+    def test_extras_below_zero_is_told_as_the_number(self):
+        for extras, got in ((-1, "-1"), (True, "bool"), (1.0, "float")):
+            with self.assertRaises(ValueError) as refused:
+                builder.build_board({}, 1, extras=extras)
+            self.assertEqual(str(refused.exception), f"extras must be a whole number 0 or more, got {got}")
+
+    def test_the_people_of_the_table_are_taken_in_the_order_of_their_plain_names(self):
+        # \u00c9 sorts after Z as it is written, and before it in plain letters: the draw is the same either way
+        pool = ["Ann", "Bob", "Cal"]
+        for seed in range(8):
+            accented = builder.build_board({"Zoe": [riddle("the last")], "\u00c9mile": [riddle("the first")]}, seed,
+                                           names=pool, shape=(1, 1, 1, 4), extras=0)
+            plain_ = builder.build_board({"Zoe": [riddle("the last")], "Emile": [riddle("the first")]}, seed,
+                                         names=pool, shape=(1, 1, 1, 4), extras=0)
+            self.assertEqual((accented.victim, accented.decoy), (plain_.victim, plain_.decoy), seed)
+
+    def test_a_draw_is_below_its_count_whatever_random_gives(self):
+        class Fixed:
+            def __init__(self, value):
+                self.value = value
+
+            def random(self):
+                return self.value
+        for value, n, at in ((0.0, 3, 0), (0.5, 3, 1), (0.999, 3, 2), (1.0, 3, 2), (1.0, 1, 0)):
+            self.assertEqual(builder._below(Fixed(value), n), at, (value, n))
 
 
 if __name__ == "__main__":
