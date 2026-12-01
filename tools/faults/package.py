@@ -550,8 +550,8 @@ FAULTS = [
         (E, "if not isinstance(item, (list, tuple)) or len(item) != 4:", "if not isinstance(item, list) or len(item) != 4:")]),
     ("E089 [G4w-K16] a name listed twice with the same riddles is let through",
      "test_engine.Wording.test_a_name_listed_twice_is_reported_once_whatever_else_is_true", [
-        (W, "twice = [name for name in dict.fromkeys(names) if names.count(name) > 1]",
-            "twice = [name for name in dict.fromkeys(names) if len({repr(lines) for other, lines in outermost if other == name}) > 1]")]),
+        (W, "twice = [name for name in counts if counts[name] > 1]",
+            "twice = [name for name in counts if len({repr(lines) for other, lines in outermost if other == name}) > 1]")]),
     ("E090 [G4w-K18] 'listed twice' is dropped when the file has another fault",
      "test_engine.Wording.test_a_name_listed_twice_is_reported_once_whatever_else_is_true", [
         (W, 'problems = [f"{name} is listed twice" for name in twice] + check_riddles(table)',
@@ -566,15 +566,15 @@ FAULTS = [
      [(W, "outermost[:] = pairs ", "outermost.extend(pairs) ")]),
     ("E093 [S10] a name listed three times is reported twice",
      "test_engine.Wording.test_a_name_listed_twice_is_reported_once_whatever_else_is_true", [
-        (W, "twice = [name for name in dict.fromkeys(names) if names.count(name) > 1]", "twice = [name for at, name in enumerate(names) if name in names[:at]]")]),
+        (W, "twice = [name for name in counts if counts[name] > 1]", "twice = [name for at, name in enumerate(names) if name in names[:at]]")]),
     ("E094 [G2w] only the first name listed twice is reported",
      "test_engine.Wording.test_a_name_listed_twice_is_reported_once_whatever_else_is_true", [
         (W, 'problems = [f"{name} is listed twice" for name in twice] + check_riddles(table)',
             'problems = [f"{name} is listed twice" for name in twice[:1]] + check_riddles(table)')]),
     ("E095 [G2w] names listed twice are reported in alphabetical order, not file order",
      "test_engine.Wording.test_a_name_listed_twice_is_reported_once_whatever_else_is_true", [
-        (W, "twice = [name for name in dict.fromkeys(names) if names.count(name) > 1]",
-            "twice = [name for name in sorted(set(names)) if names.count(name) > 1]")]),
+        (W, "twice = [name for name in counts if counts[name] > 1]",
+            "twice = [name for name in sorted(counts) if counts[name] > 1]")]),
     ("E096 [S14] a riddle file nested too deeply escapes as a RecursionError",
      "test_engine.Wording.test_every_refusal_of_a_file_starts_with_its_name", [
         (W, "except (ValueError, RecursionError) as error:     # not UTF-8", "except ValueError as error:     # not UTF-8")]),
@@ -1272,7 +1272,7 @@ FAULTS = [
      [(W, 'if len(made) != len(pairs):', 'if False:')]),
     ("E294 [u9r] a field written three times is reported twice",
      RR + "test_a_field_written_twice_in_a_riddle_is_refused",
-     [(W, '[key for key in made if keys.count(key) > 1]', '[key for key in keys[1:] if keys.count(key) > 1]')]),
+     [(W, '[key for key in made if counts[key] > 1]', '[key for key, _ in pairs[1:] if counts[key] > 1]')]),
     ("E295 [u9r] a field written twice is reported with the whole object quoted, even when its riddle can be",
      RR + "test_a_field_written_twice_in_a_riddle_is_refused",
      [(W, 'quoted = repr(line if isinstance(line, str) and line.strip() else entry)', 'quoted = repr(entry)')]),
@@ -3008,7 +3008,7 @@ FAULTS = [
      [(CL, '        names = list(builder._names_from_bytes(pool_data, "names.json" if pool is None else Path(pool).name))\n', '        names = list(builder.load_names(pool))\n')]),
     ("E854 [u12r] a table that lists a name twice is read",
      "test_engine.Wording.test_a_name_listed_twice_in_a_file_is_refused",
-     [(W, 'if names.count(name) > 1]', 'if names.count(name) > 2]')]),
+     [(W, 'if counts[name] > 1]', 'if counts[name] > 2]')]),
     ("E855 [u12r] a riddle that writes a field twice is read",
      "test_engine.RiddleRecords.test_a_field_written_twice_in_a_riddle_is_refused",
      [(W, '                    problems += [f"{name}: {quoted} has {field!r} more than once"', '                    problems += [f"{name}: {quoted} has {field!r} more than once" if False else ""')]),
@@ -3093,7 +3093,7 @@ FAULTS = [
      [(CL, 'killer.add_argument("--killer", default=_DEFAULTS["killer"],', 'killer.add_argument("--killer", default=None,')]),
     ("E882 [u12r] every field of a riddle with a field written twice is told as twice",
      "test_engine.RiddleRecords.test_a_field_written_twice_in_a_riddle_is_refused",
-     [(W, '[key for key in made if keys.count(key) > 1]', '[key for key in made if keys.count(key) > 0]')]),
+     [(W, '[key for key in made if counts[key] > 1]', '[key for key in made if counts[key] > 0]')]),
     ("E883 [u12r] a lone carriage return is not a line end in a table or a pool read from bytes",
      "test_builder.FromBytes.test_line_ends_are_read_as_a_file_s_are",
      [(W, '.replace("\\r", "\\n")', '')]),
@@ -3292,4 +3292,10 @@ FAULTS = [
     ('E948 [u12r] a pool too small for the board is told as None',
      "test_builder.ByHand." + "test_a_tiny_board_that_cannot_be_made_says_why",
      [(B, 'raise ValueError(f"the name pool has {len(left)} names left for {wanted} places")', 'raise ValueError(None)')]),
+    ('E949 [u12r] a riddle table looks through every name for each name to find one listed twice',
+     "test_builder.FromBytes.test_keys_are_counted_in_one_pass",
+     [(W, '    counts = collections.Counter(names)        # counted in one pass, in the order first written\n    twice = [name for name in counts if counts[name] > 1]', '    counts = None\n    twice = [name for name in dict.fromkeys(names) if names.count(name) > 1]')]),
+    ('E950 [u12r] a riddle written with a key twice is searched key by key for each key',
+     "test_builder.FromBytes.test_keys_are_counted_in_one_pass",
+     [(W, '            counts = collections.Counter(key for key, _ in pairs)      # counted in one pass\n            repeats[id(made)] = (made, [key for key in made if counts[key] > 1])', '            keys = [key for key, _ in pairs]\n            repeats[id(made)] = (made, [key for key in made if keys.count(key) > 1])')]),
 ]

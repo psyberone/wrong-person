@@ -7,6 +7,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from wrong_person import builder, engine, wording
 import per_mutant
@@ -144,6 +145,44 @@ class FromBytes(unittest.TestCase):
                 self.assertTrue(said.startswith("t.json: Expecting value: line 3 column 1"), said)
                 said = self.refusal(builder._names_from_bytes, b"{" + ends + b'"names": [' + ends, "p.json")
                 self.assertTrue(said.startswith("p.json: Expecting value: line 3 column 1"), said)
+
+    def compared(self, read, data):
+        """How many times reading `data` compares two keys of its objects as text, and the refusal it gives.
+
+        Each key is handed on as text that counts its comparisons, so the count is the same on every run and machine:
+        a check that looks through every key for each key compares about n * n / 2 times, one that counts them once
+        a few times n."""
+        calls = [0]
+
+        class Counted(str):
+            __hash__ = str.__hash__
+
+            def __eq__(self, other):
+                calls[0] += 1
+                return str.__eq__(self, other)
+
+        loads = json.loads
+
+        def counted(text, object_pairs_hook):
+            return loads(text, object_pairs_hook=lambda pairs: object_pairs_hook([(Counted(k), v) for k, v in pairs]))
+        with mock.patch.object(json, "loads", counted):
+            said = self.refusal(read, data)
+        return calls[0], said
+
+    def test_keys_are_counted_in_one_pass(self):
+        n = 400
+        many = b", ".join(b'"N%d": []' % at for at in range(n))
+        # a table of n names, none twice: each name is looked for among the others once, not n times
+        calls, said = self.compared(wording._riddles_from_bytes, b"{" + many + b"}")
+        self.assertLess(calls, 20 * n, said[:80])      # n * n / 2 is 80000
+        # one riddle written with n keys, one of them twice
+        calls, said = self.compared(wording._riddles_from_bytes, b'{"Amos": [{' + many + b', "N7": 0}]}')
+        self.assertLess(calls, 20 * n, said[:80])      # n * n / 2 is 80000
+        self.assertIn("N7", said)
+        # a pool of n keys, "names" among them twice
+        calls, said = self.compared(builder._names_from_bytes, b'{"names": [], ' + many + b', "names": []}')
+        self.assertLess(calls, 20 * n, said[:80])      # n * n / 2 is 80000
+        self.assertEqual(said, 'names.json: "names" is written more than once')
 
     def test_what_is_not_bytes_is_refused(self):
         self.assertEqual(self.refusal(wording._riddles_from_bytes, "{}"), "a riddle table must be bytes, got str")

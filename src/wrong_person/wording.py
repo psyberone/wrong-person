@@ -5,6 +5,7 @@ The engine only ever sees Rule(..., "is", "Michael"). The caller hands that
 person's riddle to sentence(), which prints "The singer of Thriller is ..." and
 never the name. Change any sentence here and no logic moves.
 """
+import collections
 import json
 import os
 import re
@@ -241,8 +242,8 @@ def _riddles_from_bytes(data, name="riddles.json"):
         outermost[:] = pairs        # an object ends after all it holds, so the last one seen is the file's own
         made = dict(pairs)
         if len(made) != len(pairs):  # a key written more than once: kept with the object, so its id stays its own
-            keys = [key for key, _ in pairs]
-            repeats[id(made)] = (made, [key for key in made if keys.count(key) > 1])
+            counts = collections.Counter(key for key, _ in pairs)      # counted in one pass
+            repeats[id(made)] = (made, [key for key in made if counts[key] > 1])
         return made
 
     try:
@@ -252,7 +253,8 @@ def _riddles_from_bytes(data, name="riddles.json"):
     if not isinstance(data, dict):
         raise ValueError(f"{where}: a riddle table is a JSON object of names, each with a list of riddles")
     names = [name for name, _ in outermost if not name.startswith("_")]
-    twice = [name for name in dict.fromkeys(names) if names.count(name) > 1]
+    counts = collections.Counter(names)        # counted in one pass, in the order first written
+    twice = [name for name in counts if counts[name] > 1]
     table = {name: lines for name, lines in data.items() if not name.startswith("_")}
     try:            # a value nested deeply enough overflows when a message quotes it
         problems = [f"{name} is listed twice" for name in twice] + check_riddles(table)
