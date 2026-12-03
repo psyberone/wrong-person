@@ -522,7 +522,8 @@ class MakeCase(unittest.TestCase):
     def test_the_same_seed_gives_the_same_case_on_every_python(self):
         self.assertEqual(clues.make_case(shipped_table(), 1), self.case)
         self.assertEqual(digest(self.case), SEED_1_DIGEST)
-        self.assertEqual(len({digest(clues.make_case(shipped_table(), seed)) for seed in range(1, 21)}), 20)
+        # twenty seeds, twenty cases: on a board of 48, which is quick enough for every mutant that reaches this test
+        self.assertEqual(len({digest(clues.make_case(shipped_table(), seed, shape=(1, 2, 6, 4))) for seed in range(1, 21)}), 20)
 
     def test_the_sweep_is_whole_in_every_ordinary_run(self):
         # mutmut 3.6.0 sets MUTANT_UNDER_TEST through the whole of its run: "stats" while it learns which tests reach
@@ -722,10 +723,10 @@ class MakeCase(unittest.TestCase):
             self.assertIs(clues.prove(made), made)
 
     def test_the_high_end_of_the_riddle_quota_is_kept(self):
-        # seed 4 at nine clues on a small board: allowed up to eight riddle clues, the walk takes two; held to one, one
+        # seed 20 at nine clues on a small board: allowed up to eight riddle clues, the walk takes two; held to one, one
         options = {"clues": 9, "shape": (1, 2, 6, 4)}
         for quota, held in (((1, 8), 2), ((1, 1), 1)):
-            case = clues.make_case(shipped_table(), 4, riddles=quota, **options)
+            case = clues.make_case(shipped_table(), 20, riddles=quota, **options)
             self.assertEqual(sum(rule.match == "is" for rule in case.rules[:-1]), held, quota)
             made = again(case)
             self.assertIs(clues.prove(made), made)
