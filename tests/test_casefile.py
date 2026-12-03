@@ -451,6 +451,18 @@ class Refusals(unittest.TestCase):
                     casefile.save(casefile.Saved(case, HAND_MADE, TABLES))
                 self.assertEqual(str(refused.exception), said)
 
+    def test_a_saved_clue_an_own_name_decides_is_refused(self):
+        # a file saved by hand, or by a version from before #52, whose clue next to a name containing A is met by the
+        # killer's own name, Maxwell, as well: load refuses it in prove's words, and save will not write it
+        rules = HAND_RULES[:2] + (R("next_to", "contains", "A", True), NOTE)
+        words = "rule 3 is about who is next to the killer, and the killer's own name, 'Maxwell', fits it too"
+        with self.assertRaises(ValueError) as refused:
+            casefile.load(edited(set_to("rules", 2, ["next_to", "contains", "A", True])))
+        self.assertEqual(str(refused.exception), words)
+        with self.assertRaises(ValueError) as refused:
+            casefile.save(casefile.Saved(dataclasses.replace(HAND_CASE, rules=rules), HAND_MADE, TABLES))
+        self.assertEqual(str(refused.exception), words)
+
     def test_save_writes_only_a_record_laid_out_as_saved_says(self):
         def refused(start, **fields):
             with self.assertRaises(ValueError) as said:

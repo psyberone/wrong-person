@@ -228,7 +228,11 @@ change: the filter left out, or held to one of the two people; each half of the
 test of a clue, and what it leaves alone; the proof forgetting the rule, or
 holding one of the two people to it, or naming the wrong person or place.
 Written again for this change: E930 and E931, whose line now reads the two
-people's places once for the filter as well.
+people's places once for the filter as well. E969 and on, tag `u13r`, came
+from the first review of that unit: the AI reviewers found that no test held
+the proof's refusal of a page or chapter clue, or its words, and that no test
+sent such a clue through a saved file; E969 to E971 are their faults, planted
+again, and E972 and E973 the AI coding assistant's, against the new tests.
 """
 
 E, W, R, J, T = ("src/wrong_person/engine.py", "src/wrong_person/wording.py", "README.md",
@@ -3370,4 +3374,19 @@ FAULTS = [
      "test_engine.Wording.test_the_printed_rules_say_what_solvers_had_to_guess",
      [(W, '"Next to: immediately left or right on the same line, never above or below. Near: "',
           '"Next to: immediately left or right on the same line. Near: "')]),
+    ("E969 [u13r] prove takes a page clue that one's own name decides",
+     ON + "test_a_page_or_chapter_clue_one_s_own_name_decides_is_refused_in_its_own_words",
+     [(C, "            if _own_name_decides(rule, board, at):", '            if _own_name_decides(rule, board, at) and rule.scope != "page":')]),
+    ("E970 [u13r] prove takes a chapter clue that one's own name decides",
+     ON + "test_a_page_or_chapter_clue_one_s_own_name_decides_is_refused_in_its_own_words",
+     [(C, "            if _own_name_decides(rule, board, at):", '            if _own_name_decides(rule, board, at) and rule.scope != "chapter":')]),
+    ("E971 [u13r] prove tells every clue that one's own name decides on a page or chapter as one on the line",
+     ON + "test_a_page_or_chapter_clue_one_s_own_name_decides_is_refused_in_its_own_words",
+     [(C, "is met on the {what}'s {rule.scope} only by {own}", "is met on the {what}'s line only by {own}")]),
+    ("E972 [u13r] a saved case whose clue one's own name decides is read back",
+     "test_casefile.Refusals.test_a_saved_clue_an_own_name_decides_is_refused",
+     [(C, "            if _own_name_decides(rule, board, at):", "            if False:")]),
+    ("E973 [u13r] check proves a saved case whose clue one's own name decides",
+     CK + "test_a_saved_clue_an_own_name_decides_is_refused",
+     [(C, "            if _own_name_decides(rule, board, at):", "            if False:")]),
 ]

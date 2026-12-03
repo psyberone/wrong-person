@@ -1014,6 +1014,31 @@ class OwnName(unittest.TestCase):
         line_r = changed(rules=HAND_RULES[:2] + (R("line", "contains", "R", True), NOTE))     # Amber's R, on their line
         self.assertIs(clues.prove(line_r), line_r)
 
+    def test_a_page_or_chapter_clue_one_s_own_name_decides_is_refused_in_its_own_words(self):
+        # tiny cases on a board of two chapters, each of two pages of one line: their first clue swapped for a clue on a
+        # page or a chapter, one that another name there meets (proved), or one only the killer's or the arrested
+        # person's own name meets (refused, the place named as it is)
+        #     seed 7:  Vera Amos Hugo | Xena Yuri Zane || Ezra Otto Nell | Gail Cora Dina      Otto did it, Ezra is arrested
+        #     seed 14: Nell Yuri Bert | Finn Umar Gail || Wade Pia Cora | Dina Vera Hugo        Vera did it, Hugo is arrested
+        for seed, first, words in (
+                (14, R("page", "ends", "A", True), None), (14, R("chapter", "contains", "W", True), None),
+                (7, R("page", "ends", "O", True), "rule 1 is met on the killer's page only by the killer's own name, 'Otto'"),
+                (14, R("page", "contains", "O", True), "rule 1 is met on the arrested person's page only by the arrested "
+                                                       "person's own name, 'Hugo'"),
+                (14, R("chapter", "contains", "V", True), "rule 1 is met on the killer's chapter only by the killer's own "
+                                                          "name, 'Vera'"),
+                (14, R("chapter", "contains", "H", True), "rule 1 is met on the arrested person's chapter only by the "
+                                                          "arrested person's own name, 'Hugo'")):
+            made = tiny(seed, shape=(2, 2, 1, 3))
+            self.assertNotEqual(made.rules[0].match, "is", seed)
+            case = dataclasses.replace(made, rules=(first,) + made.rules[1:])
+            if words is None:
+                self.assertIs(clues.prove(case), case)
+                continue
+            with self.assertRaises(ValueError) as refused:
+                clues.prove(case)
+            self.assertEqual(str(refused.exception), words)
+
     def test_make_case_never_takes_a_clue_one_s_own_name_decides(self):
         # make_case on the tiny board, handed the two clues and a third: it takes a fair third, and with an unfair one
         # no walk can finish, as when no case is found (prove's refusal would be other words)
