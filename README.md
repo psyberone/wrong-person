@@ -69,10 +69,15 @@ killer:
 | --- | --- |
 | `name` | the killer's own name |
 | `line`, `page`, `chapter` | every name there, the killer's included |
-| `next_to` | the names immediately left and right on the same line |
+| `next_to` | the names immediately left and right on the same line, never above or below |
 | `near` | the names touching in any direction on the same page, diagonals included |
 
 `next_to` and `near` are about other names, never the killer's own.
+
+A case the program makes never leans on the killer's own name, nor on the
+arrested person's: no clue next to or near either of them is one their own name
+fits as well, and a clue that there is such a name on their line, page or
+chapter is always met by some other name there.
 
 A clue then says what is, or is not, to be found there: a name containing,
 beginning with or ending in a letter (a list of letters means any one of

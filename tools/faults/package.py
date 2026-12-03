@@ -219,6 +219,20 @@ through a file of its own, standard output and standard error that cannot be
 written, the escapes on each line the terminal is shown, and a rebuild held to
 every option and every part of the case. Written again for those changes: E669,
 E692, E693 and E697, and those that quote the lines the fixes moved.
+
+E951 and on came with the rule that a made case holds no clue the killer's or
+the arrested person's own name decides, or seems to (issue #52), and with the
+printed rules saying that next to is never above or below. They carry the tag
+`u13` for the work unit. The AI coding assistant planted them against its own
+change: the filter left out, or held to one of the two people; each half of the
+test of a clue, and what it leaves alone; the proof forgetting the rule, or
+holding one of the two people to it, or naming the wrong person or place.
+Written again for this change: E930 and E931, whose line now reads the two
+people's places once for the filter as well. E969 and on, tag `u13r`, came
+from the first review of that unit: the AI reviewers found that no test held
+the proof's refusal of a page or chapter clue, or its words, and that no test
+sent such a clue through a saved file; E969 to E971 are their faults, planted
+again, and E972 and E973 the AI coding assistant's, against the new tests.
 """
 
 E, W, R, J, T = ("src/wrong_person/engine.py", "src/wrong_person/wording.py", "README.md",
@@ -236,6 +250,7 @@ CV = "test_clues.Vocabulary."
 WL = "test_clues.Walk."
 CP = "test_clues.Proof."
 CM = "test_clues.MakeCase."
+ON = "test_clues.OwnName."
 TI = "test_imports.Imports."
 CF = "src/wrong_person/casefile.py"
 ST = "test_casefile.SavedText."
@@ -3237,10 +3252,10 @@ FAULTS = [
      [(C, 'masks.append(hit if rule.positive else everyone & ~hit)', 'masks.append(hit if rule.positive else everyone | ~hit)')]),
     ('E930 [u12r] make_case hands the walk every rule, not only those true of the killer and the arrested person',
      "test_clues.Spied." + "test_the_walk_is_handed_only_rules_true_of_the_killer_and_the_arrested_person",
-     [(C, '        both = 1 << board.index(setup.killer) | 1 << board.index(setup.decoy)', '        both = 1 << board.index(setup.killer) & 1 << board.index(setup.decoy)')]),
+     [(C, '        both = 1 << pair[0] | 1 << pair[1]', '        both = 1 << pair[0] & 1 << pair[1]')]),
     ('E931 [u12r] make_case leaves out the rules not true of the killer alone',
      "test_clues.Spied." + "test_the_walk_is_handed_only_rules_true_of_the_killer_and_the_arrested_person",
-     [(C, '        both = 1 << board.index(setup.killer) | 1 << board.index(setup.decoy)', '        both = 1 >> board.index(setup.killer) | 1 << board.index(setup.decoy)')]),
+     [(C, '        both = 1 << pair[0] | 1 << pair[1]', '        both = 1 >> pair[0] | 1 << pair[1]')]),
     ('E932 [u12r] the shuffle never swaps the first two clues',
      "test_clues.Spied." + "test_the_clues_are_shuffled_with_the_same_random",
      [(C, '        for at in range(len(chosen) - 1, 0, -1):', '        for at in range(len(chosen) - 1, 1, -1):')]),
@@ -3298,4 +3313,80 @@ FAULTS = [
     ('E950 [u12r] a riddle written with a key twice is searched key by key for each key',
      "test_builder.FromBytes.test_keys_are_counted_in_one_pass",
      [(W, '            counts = collections.Counter(key for key, _ in pairs)      # counted in one pass\n            repeats[id(made)] = (made, [key for key in made if counts[key] > 1])', '            keys = [key for key, _ in pairs]\n            repeats[id(made)] = (made, [key for key in made if keys.count(key) > 1])')]),
+    # ---- work unit 13: no clue decided by the killer's or the arrested person's own name
+    ("E951 [u13] make_case hands the walk the clues the killer's or the arrested person's own name decides",
+     ON + "test_make_case_never_takes_a_clue_one_s_own_name_decides",
+     [(C, "if mask & both == both\n                and not any(_own_name_decides(everyone[at], board, i) for i in pair)]", "if mask & both == both]")]),
+    ("E952 [u13] make_case leaves out only the clues the killer's own name decides",
+     ON + "test_make_case_never_takes_a_clue_one_s_own_name_decides",
+     [(C, "and not any(_own_name_decides(everyone[at], board, i) for i in pair)]", "and not any(_own_name_decides(everyone[at], board, i) for i in pair[:1])]")]),
+    ("E953 [u13] make_case leaves out only the clues the arrested person's own name decides",
+     ON + "test_make_case_never_takes_a_clue_one_s_own_name_decides",
+     [(C, "and not any(_own_name_decides(everyone[at], board, i) for i in pair)]", "and not any(_own_name_decides(everyone[at], board, i) for i in pair[1:])]")]),
+    ("E954 [u13] a clue on a line, page or chapter is never decided by one's own name",
+     ON + "test_which_clues_one_s_own_name_decides",
+     [(C, "    return rule.positive and not any(engine.matches(rule.match, rule.value, board.upper[j])\n"
+          "                                     for j in board.cells(rule.scope, i) if j != i)", "    return False")]),
+    ("E955 [u13] a clue next to or near someone is never decided by their own name",
+     ON + "test_which_clues_one_s_own_name_decides",
+     [(C, "        return engine.matches(rule.match, rule.value, board.upper[i])", "        return False")]),
+    ("E956 [u13] a clue against next to or near someone is never decided by their own name",
+     ON + "test_which_clues_one_s_own_name_decides",
+     [(C, "        return engine.matches(rule.match, rule.value, board.upper[i])",
+          "        return rule.positive and engine.matches(rule.match, rule.value, board.upper[i])")]),
+    ("E957 [u13] a clue against on a line, page or chapter is held to it as well",
+     ON + "test_which_clues_one_s_own_name_decides",
+     [(C, "    return rule.positive and not any(engine.matches(rule.match, rule.value, board.upper[j])",
+          "    return not any(engine.matches(rule.match, rule.value, board.upper[j])")]),
+    ("E958 [u13] one's own name counts among the other names on a line, page or chapter",
+     ON + "test_which_clues_one_s_own_name_decides",
+     [(C, "                                     for j in board.cells(rule.scope, i) if j != i)",
+          "                                     for j in board.cells(rule.scope, i))")]),
+    ("E959 [u13] a clue about a person named by riddle is held to it",
+     ON + "test_which_clues_one_s_own_name_decides",
+     [(C, '    if rule.match == "is" or rule.scope == "name":\n        return False', '    if rule.scope == "name":\n        return False')]),
+    ("E960 [u13] a clue on the name itself is held to it",
+     ON + "test_which_clues_one_s_own_name_decides",
+     [(C, '    if rule.match == "is" or rule.scope == "name":\n        return False', '    if rule.match == "is":\n        return False')]),
+    ("E961 [u13] prove takes a case whose clue the killer's or the arrested person's own name decides",
+     ON + "test_a_case_whose_clue_one_s_own_name_decides_is_refused",
+     [(C, "            if _own_name_decides(rule, board, at):", "            if False:")]),
+    ("E962 [u13] prove holds only the killer to it",
+     ON + "test_a_case_whose_clue_one_s_own_name_decides_is_refused",
+     [(C, '        for what, at in (("killer", killer), ("arrested person", decoy)):', '        for what, at in (("killer", killer),):')]),
+    ("E963 [u13] prove holds only the arrested person to it",
+     ON + "test_a_case_whose_clue_one_s_own_name_decides_is_refused",
+     [(C, '        for what, at in (("killer", killer), ("arrested person", decoy)):', '        for what, at in (("arrested person", decoy),):')]),
+    ("E964 [u13] prove names the arrested person first when both own names decide a clue",
+     ON + "test_a_case_whose_clue_one_s_own_name_decides_is_refused",
+     [(C, '        for what, at in (("killer", killer), ("arrested person", decoy)):',
+          '        for what, at in (("arrested person", decoy), ("killer", killer)):')]),
+    ("E965 [u13] prove names the person in capitals, not as the board spells them",
+     ON + "test_a_case_whose_clue_one_s_own_name_decides_is_refused",
+     [(C, "own name, {board.names[at]!r}\"", "own name, {board.upper[at]!r}\"")]),
+    ("E966 [u13] prove tells a clue next to someone as one near them",
+     ON + "test_a_case_whose_clue_one_s_own_name_decides_is_refused",
+     [(C, "is about who is {rule.scope.replace('_', ' ')} the {what}", "is about who is near the {what}")]),
+    ("E967 [u13] prove counts its clues from 0 when one's own name decides one",
+     ON + "test_a_case_whose_clue_one_s_own_name_decides_is_refused",
+     [(C, "    for number, rule in enumerate(told, 1):\n        for what, at in", "    for number, rule in enumerate(told):\n        for what, at in")]),
+    ("E968 [u13] the printed rules do not say that next to is never above or below",
+     "test_engine.Wording.test_the_printed_rules_say_what_solvers_had_to_guess",
+     [(W, '"Next to: immediately left or right on the same line, never above or below. Near: "',
+          '"Next to: immediately left or right on the same line. Near: "')]),
+    ("E969 [u13r] prove takes a page clue that one's own name decides",
+     ON + "test_a_page_or_chapter_clue_one_s_own_name_decides_is_refused_in_its_own_words",
+     [(C, "            if _own_name_decides(rule, board, at):", '            if _own_name_decides(rule, board, at) and rule.scope != "page":')]),
+    ("E970 [u13r] prove takes a chapter clue that one's own name decides",
+     ON + "test_a_page_or_chapter_clue_one_s_own_name_decides_is_refused_in_its_own_words",
+     [(C, "            if _own_name_decides(rule, board, at):", '            if _own_name_decides(rule, board, at) and rule.scope != "chapter":')]),
+    ("E971 [u13r] prove tells every clue that one's own name decides on a page or chapter as one on the line",
+     ON + "test_a_page_or_chapter_clue_one_s_own_name_decides_is_refused_in_its_own_words",
+     [(C, "is met on the {what}'s {rule.scope} only by {own}", "is met on the {what}'s line only by {own}")]),
+    ("E972 [u13r] a saved case whose clue one's own name decides is read back",
+     "test_casefile.Refusals.test_a_saved_clue_an_own_name_decides_is_refused",
+     [(C, "            if _own_name_decides(rule, board, at):", "            if False:")]),
+    ("E973 [u13r] check proves a saved case whose clue one's own name decides",
+     CK + "test_a_saved_clue_an_own_name_decides_is_refused",
+     [(C, "            if _own_name_decides(rule, board, at):", "            if False:")]),
 ]

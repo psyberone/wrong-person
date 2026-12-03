@@ -58,6 +58,19 @@ def letter(scope, value, positive=True):
     return engine.Rule(scope, "contains", value, positive)
 
 
+def own_name_decides(rule, board, i):
+    """This file's own reading of what a made case keeps to, written apart from clues.py: does suspect i's own name
+    decide `rule`, or seem to? So for a letter clue next to or near them that their own name fits as well, and for a
+    letter clue for (not against) on their line, page or chapter that no other name there meets. Never for a clue on
+    the name itself, a clue against on a line, page or chapter, or a clue about a person named by riddle."""
+    if rule.match == "is" or rule.scope == "name":
+        return False
+    if rule.scope in ("next_to", "near"):
+        return engine.matches(rule.match, rule.value, board.upper[i])
+    return rule.positive and not any(engine.matches(rule.match, rule.value, board.upper[j])
+                                     for j in board.cells(rule.scope, i) if j != i)
+
+
 def finished_walks(k=5, riddles=(1, 2), seeds=range(1, 7), tries=60):
     """Every walk that finished on the chapters of these seeds: (setup, rules, masks, positions chosen)."""
     done = []
@@ -275,7 +288,7 @@ R = engine.Rule
 NOTE = R("name", "is", "Michael", False)
 HAND_RULES = (R("line", "is", "Holly", False),        # Holly's line is out: Holly, Jack, Ruth
               R("name", "ends", "SLAY", True),        # Amber, Edith and Simon are out, and Holly would be
-              R("next_to", "contains", "A", True),    # Linda and Dennis are out, and Holly would be
+              R("next_to", "ends", "NIGHT", False),   # Linda and Dennis are out, and Holly would be
               NOTE)
 AMBER, MICHAEL, HOLLY = (wording.Riddle("the light between red and green"), wording.Riddle("the singer of Thriller"),
                          wording.Riddle("the plant that decks the halls"))
@@ -509,7 +522,8 @@ class MakeCase(unittest.TestCase):
     def test_the_same_seed_gives_the_same_case_on_every_python(self):
         self.assertEqual(clues.make_case(shipped_table(), 1), self.case)
         self.assertEqual(digest(self.case), SEED_1_DIGEST)
-        self.assertEqual(len({digest(clues.make_case(shipped_table(), seed)) for seed in range(1, 21)}), 20)
+        # twenty seeds, twenty cases: on a board of 48, which is quick enough for every mutant that reaches this test
+        self.assertEqual(len({digest(clues.make_case(shipped_table(), seed, shape=(1, 2, 6, 4))) for seed in range(1, 21)}), 20)
 
     def test_the_sweep_is_whole_in_every_ordinary_run(self):
         # mutmut 3.6.0 sets MUTANT_UNDER_TEST through the whole of its run: "stats" while it learns which tests reach
@@ -549,6 +563,9 @@ class MakeCase(unittest.TestCase):
             self.assertEqual((len(case.rules), case.seed), (6, seed))
             self.assertIn(sum(rule.match == "is" for rule in case.rules[:-1]), (1, 2), seed)
             clues.prove(again(case))
+            for who in (case.killer, case.decoy):        # no clue is decided by the killer's or the arrested person's own name
+                self.assertEqual([rule for rule in case.rules[:-1] if own_name_decides(rule, case.board, case.board.index(who))],
+                                 [], (seed, who))
 
     def test_an_unproved_case_cannot_be_returned(self):
         # a walk that hands back clues one of which can be dropped: prove refuses them, and nothing is returned
@@ -570,7 +587,8 @@ class MakeCase(unittest.TestCase):
         self.assertTrue([name for name in self.case.board.names if name not in pool and name not in shipped_table()])
 
     def test_the_tries_go_on_to_the_last_walk_and_the_next_board(self):
-        # walks that fail as often as asked, then walk as before: no seed of 0 to 199 needs a second board today
+        # walks that fail as often as asked, then walk as before: seed 7 on this board finishes on its first walk (since #52
+        # left out the clues the killer's and the arrested person's own names decide, seed 1 needs seven)
         def failing(times):
             calls, real = [], clues._walk
 
@@ -578,19 +596,19 @@ class MakeCase(unittest.TestCase):
                 calls.append(None)
                 return None if len(calls) <= times else real(*args, **options)
             return walk
-        first = clues.make_case(shipped_table(), 1, shape=(1, 2, 6, 4))
+        first = clues.make_case(shipped_table(), 7, shape=(1, 2, 6, 4))
         with mock.patch.object(clues, "_walk", failing(clues.WALKS - 1)):
-            self.assertEqual(clues.make_case(shipped_table(), 1, shape=(1, 2, 6, 4)).board, first.board)     # the last walk
+            self.assertEqual(clues.make_case(shipped_table(), 7, shape=(1, 2, 6, 4)).board, first.board)     # the last walk
         with mock.patch.object(clues, "_walk", failing(clues.WALKS)):
-            second = clues.make_case(shipped_table(), 1, shape=(1, 2, 6, 4))                                 # the next board
+            second = clues.make_case(shipped_table(), 7, shape=(1, 2, 6, 4))                                 # the next board
         self.assertNotEqual(second.board, first.board)
         made = again(second)
         self.assertIs(clues.prove(made), made)
         with mock.patch.object(clues, "_walk", failing(clues.WALKS * (clues.BOARDS - 1))):
-            clues.make_case(shipped_table(), 1, shape=(1, 2, 6, 4))                                          # the last board
+            clues.make_case(shipped_table(), 7, shape=(1, 2, 6, 4))                                          # the last board
         with mock.patch.object(clues, "_walk", failing(clues.WALKS * clues.BOARDS)):
             with self.assertRaises(ValueError):
-                clues.make_case(shipped_table(), 1, shape=(1, 2, 6, 4))
+                clues.make_case(shipped_table(), 7, shape=(1, 2, 6, 4))
         self.assertEqual((clues.BOARDS, clues.WALKS), (30, 200))
 
     def test_wrong_input_is_refused(self):
@@ -705,10 +723,10 @@ class MakeCase(unittest.TestCase):
             self.assertIs(clues.prove(made), made)
 
     def test_the_high_end_of_the_riddle_quota_is_kept(self):
-        # seed 8 at nine clues on a small board: allowed up to eight riddle clues, the walk takes two; held to one, one
+        # seed 20 at nine clues on a small board: allowed up to eight riddle clues, the walk takes two; held to one, one
         options = {"clues": 9, "shape": (1, 2, 6, 4)}
         for quota, held in (((1, 8), 2), ((1, 1), 1)):
-            case = clues.make_case(shipped_table(), 8, riddles=quota, **options)
+            case = clues.make_case(shipped_table(), 20, riddles=quota, **options)
             self.assertEqual(sum(rule.match == "is" for rule in case.rules[:-1]), held, quota)
             made = again(case)
             self.assertIs(clues.prove(made), made)
@@ -735,7 +753,9 @@ TINY_TABLE = {name: [wording.Riddle(f"the one called number {at}")]
               for at, name in enumerate("Amos Bert Cora Dina Ezra Finn Gail Hugo".split())}
 TINY_POOL = "Nell Otto Pia Quin Rosa Saul Tess Umar Vera Wade Xena Yuri Zane".split()
 TINY = {"clues": 3, "riddles": (1, 1), "shape": (1, 1, 3, 4), "names": TINY_POOL}
-TINY_0_DIGEST = "b9174b1fc9a8c6f8f7f3270f59d77e8cd1e0b2daa8d56107229f03f615f24bf0"      # seed 0 of the tiny table, by digest below
+# Seed 0 of the tiny table, by digest(). It moved with #52, though the case before held no clue that the killer's or the
+# arrested person's own name decides: the walk is now handed fewer rules, so its draws fall otherwise.
+TINY_0_DIGEST = "e1af1657d4eddd810aabe5d3fc3436ddd64b2649c69be6e92c51c658c1992890"
 
 
 def tiny(seed, **options):
@@ -852,7 +872,11 @@ class Spied(unittest.TestCase):
             self.assertTrue(all(mask & both == both for mask in masks))
             everyone = clues.candidates(setup.board, [name for name, _ in setup.riddles if name != setup.decoy])
             whole = clues._masks(setup.board, everyone)
-            self.assertEqual(rules, tuple(rule for rule, mask in zip(everyone, whole) if mask & both == both))
+            killer, decoy = setup.board.index(setup.killer), setup.board.index(setup.decoy)
+            self.assertEqual(rules, tuple(rule for rule, mask in zip(everyone, whole) if mask & both == both
+                                          and not own_name_decides(rule, setup.board, killer)
+                                          and not own_name_decides(rule, setup.board, decoy)))
+            self.assertLess(len(rules), sum(mask & both == both for mask in whole))     # some were left out for it
 
     def test_the_clues_are_shuffled_with_the_same_random(self):
         moved = 0
@@ -899,6 +923,145 @@ class Spied(unittest.TestCase):
             tiny(1, clues=7, riddles=(6, 6))
         self.assertEqual(str(refused.exception), "riddles asks for at least 6 riddle clues, and a board names 5 people a "
                          "clue may be about")
+
+
+# The board of the tiny table's seed 0, by hand: Pia did it, Cora is arrested, Gail is the victim. Two clues fixed, and a
+# third that varies: with the note, the three prove the case unless the third is decided by Pia's or Cora's own name.
+#     Umar Hugo Zane Cora
+#     Gail Ezra Bert Xena
+#     Quin Finn Yuri Pia
+@per_mutant.cache
+def tiny_setup():
+    return builder.build_board(TINY_TABLE, 0, shape=(1, 1, 3, 4), names=TINY_POOL)
+
+
+TWO = (R("near", "is", "Hugo", False), R("name", "contains", "A", True))
+FAIR = (R("near", "contains", "X", True),           # Xena is near both, and neither name holds an X
+        R("line", "contains", "U", True),           # Quin and Yuri on Pia's line, Umar and Hugo on Cora's
+        R("line", "contains", "B", False),          # a clue against on a line is never met through one's own name
+        R("next_to", "begins", "B", False))
+# each third clue that one's own name decides, and the words prove refuses it in
+UNFAIR = ((R("near", "contains", "P", False), "rule 3 is about who is near the killer, and the killer's own name, 'Pia', fits it too"),
+          (R("near", "contains", "C", False), "rule 3 is about who is near the arrested person, and the arrested person's own "
+                                              "name, 'Cora', fits it too"),
+          (R("next_to", "contains", "JAIL", True), "rule 3 is about who is next to the killer, and the killer's own name, 'Pia', "
+                                                   "fits it too"),
+          (R("line", "contains", "COP", True), "rule 3 is met on the killer's line only by the killer's own name, 'Pia'"),
+          (R("line", "begins", "CRYPT", True), "rule 3 is met on the arrested person's line only by the arrested person's own "
+                                               "name, 'Cora'"))
+
+
+def tiny_hand(third):
+    """The tiny board's case with TWO and `third` for clues, made by hand as make_case would make it."""
+    setup = tiny_setup()
+    said = dict(setup.riddles)
+    return clues.Case(setup.board, TWO + (third, R("name", "is", "Cora", False)), "Pia", "Gail", "Cora",
+                      tuple((name, said[name]) for name in ("Gail", "Cora", "Hugo")), 0)
+
+
+class OwnName(unittest.TestCase):
+    """No clue of a made case is met, or seems met, through the killer's or the arrested person's own name (#52)."""
+
+    def test_which_clues_one_s_own_name_decides(self):
+        board = tiny_setup().board
+        pia, quin, xena = (board.index(name) for name in ("Pia", "Quin", "Xena"))
+        for rule, at, decides in (
+                # next to and near: decided whenever one's own name fits, for or against, whatever the others hold
+                (R("next_to", "contains", "P", True), pia, True), (R("next_to", "begins", "P", False), pia, True),
+                (R("next_to", "ends", "A", True), pia, True), (R("near", "contains", "I", False), pia, True),
+                (R("next_to", "contains", "Y", True), pia, False), (R("near", "ends", "I", True), pia, False),
+                (R("near", "begins", "PROWL", False), pia, True), (R("near", "begins", "GUN", False), pia, False),
+                # a line, page or chapter, for: decided when no other name there meets it
+                (R("line", "contains", "P", True), pia, True), (R("line", "contains", "I", True), pia, False),
+                (R("page", "contains", "Q", True), quin, True), (R("page", "contains", "Q", True), pia, False),
+                (R("chapter", "begins", "X", True), xena, True), (R("chapter", "ends", "N", True), quin, False),
+                (R("line", "ends", "A", True), xena, False), (R("line", "ends", "A", True), pia, True),
+                # against on a line, page or chapter; a clue on the name itself; a clue about a person named by riddle
+                (R("line", "begins", "P", False), pia, False), (R("page", "contains", "Q", False), quin, False),
+                (R("name", "contains", "P", True), pia, False), (R("name", "begins", "P", False), pia, False),
+                (R("next_to", "is", "Pia", False), pia, False), (R("line", "is", "Pia", True), pia, False),
+                (R("near", "is", "Yuri", True), pia, False)):
+            self.assertIs(clues._own_name_decides(rule, board, at), decides, (rule, board.names[at]))
+            self.assertIs(own_name_decides(rule, board, at), decides, (rule, board.names[at]))
+
+    def test_a_case_whose_clue_one_s_own_name_decides_is_refused(self):
+        for third in FAIR:
+            case = tiny_hand(third)
+            self.assertIs(clues.prove(case), case)
+        for third, words in UNFAIR:
+            with self.assertRaises(ValueError) as refused:
+                clues.prove(tiny_hand(third))
+            self.assertEqual(str(refused.exception), words)
+        # wherever the clue stands, in any letter case of the names; the killer is named when both own names decide it
+        jail = tiny_hand(R("next_to", "contains", "JAIL", True))
+        for case, words in ((dataclasses.replace(jail, rules=jail.rules[2:3] + jail.rules[:2] + jail.rules[3:]),
+                             "rule 1 is about who is next to the killer, and the killer's own name, 'Pia', fits it too"),
+                            (dataclasses.replace(jail, killer="PIA"),
+                             "rule 3 is about who is next to the killer, and the killer's own name, 'Pia', fits it too"),
+                            (dataclasses.replace(tiny_hand(UNFAIR[1][0]), decoy="cora"), UNFAIR[1][1])):
+            with self.assertRaises(ValueError) as refused:
+                clues.prove(case)
+            self.assertEqual(str(refused.exception), words)
+        # on the engine's worked example: next to a name containing A, as Maxwell's and Michael's own names do; on
+        # Michael's line, a name containing C, which only Michael's own name holds there
+        for rule, words in ((R("next_to", "contains", "A", True), "rule 3 is about who is next to the killer, and the "
+                             "killer's own name, 'Maxwell', fits it too"),
+                            (R("line", "contains", "C", True), "rule 3 is met on the arrested person's line only by the "
+                             "arrested person's own name, 'Michael'")):
+            with self.assertRaises(ValueError) as refused:
+                clues.prove(changed(rules=HAND_RULES[:2] + (rule, NOTE)))
+            self.assertEqual(str(refused.exception), words)
+        line_r = changed(rules=HAND_RULES[:2] + (R("line", "contains", "R", True), NOTE))     # Amber's R, on their line
+        self.assertIs(clues.prove(line_r), line_r)
+
+    def test_a_page_or_chapter_clue_one_s_own_name_decides_is_refused_in_its_own_words(self):
+        # tiny cases on a board of two chapters, each of two pages of one line: their first clue swapped for a clue on a
+        # page or a chapter, one that another name there meets (proved), or one only the killer's or the arrested
+        # person's own name meets (refused, the place named as it is)
+        #     seed 7:  Vera Amos Hugo | Xena Yuri Zane || Ezra Otto Nell | Gail Cora Dina      Otto did it, Ezra is arrested
+        #     seed 14: Nell Yuri Bert | Finn Umar Gail || Wade Pia Cora | Dina Vera Hugo        Vera did it, Hugo is arrested
+        for seed, first, words in (
+                (14, R("page", "ends", "A", True), None), (14, R("chapter", "contains", "W", True), None),
+                (7, R("page", "ends", "O", True), "rule 1 is met on the killer's page only by the killer's own name, 'Otto'"),
+                (14, R("page", "contains", "O", True), "rule 1 is met on the arrested person's page only by the arrested "
+                                                       "person's own name, 'Hugo'"),
+                (14, R("chapter", "contains", "V", True), "rule 1 is met on the killer's chapter only by the killer's own "
+                                                          "name, 'Vera'"),
+                (14, R("chapter", "contains", "H", True), "rule 1 is met on the arrested person's chapter only by the "
+                                                          "arrested person's own name, 'Hugo'")):
+            made = tiny(seed, shape=(2, 2, 1, 3))
+            self.assertNotEqual(made.rules[0].match, "is", seed)
+            case = dataclasses.replace(made, rules=(first,) + made.rules[1:])
+            if words is None:
+                self.assertIs(clues.prove(case), case)
+                continue
+            with self.assertRaises(ValueError) as refused:
+                clues.prove(case)
+            self.assertEqual(str(refused.exception), words)
+
+    def test_make_case_never_takes_a_clue_one_s_own_name_decides(self):
+        # make_case on the tiny board, handed the two clues and a third: it takes a fair third, and with an unfair one
+        # no walk can finish, as when no case is found (prove's refusal would be other words)
+        setup = tiny_setup()
+        for third in FAIR + tuple(rule for rule, _ in UNFAIR):
+            with mock.patch.object(builder, "build_board", lambda table, seed, **options: setup), \
+                    mock.patch.object(clues, "candidates", lambda *args: TWO + (third,)):
+                if third in FAIR:
+                    case = tiny(0)
+                    self.assertEqual(case, dataclasses.replace(tiny_hand(third), rules=case.rules), third)
+                    self.assertEqual(set(case.rules[:-1]), set(TWO + (third,)), third)
+                else:
+                    with self.assertRaises(ValueError) as refused:
+                        tiny(0)
+                    self.assertEqual(str(refused.exception), "seed 0: no case was found on 30 boards with 200 walks on each")
+
+    def test_no_tiny_case_has_a_clue_one_s_own_name_decides(self):
+        # quick enough to run whole under mutmut: the sweep of chapters in MakeCase holds the same on the shipped table
+        for seed in range(30):
+            case = tiny(seed)
+            for who in (case.killer, case.decoy):
+                at = case.board.index(who)
+                self.assertEqual([rule for rule in case.rules[:-1] if own_name_decides(rule, case.board, at)], [], (seed, who))
 
 
 if __name__ == "__main__":

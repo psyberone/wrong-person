@@ -49,9 +49,9 @@ SHEET_1 = "\n".join([
     '',
     ('Every clue is true of the killer. A list of letters means any one of them. A name contains a letter '
      'wherever it appears, its capital first letter included. Clues about a line, page or chapter count '
-     "the killer's own name too. Next to: immediately left or right on the same line. Near: touching in "
-     'any direction, diagonals included, on the same page. Next to and near clues are about other names, '
-     "never the killer's own."),
+     "the killer's own name too. Next to: immediately left or right on the same line, never above or below. "
+     'Near: touching in any direction, diagonals included, on the same page. Next to and near clues are about '
+     "other names, never the killer's own."),
     '',
     'Clues',
     "1. There is a name containing M on the killer's line.",
@@ -517,6 +517,15 @@ class Check(Made):
                 text = json.dumps(edited, indent=1)
                 path = self.write("edited.json", text)
                 self.assertEqual(run(["check", path]), (1, "", f"wrong-person: {path}: {loads_words(text)}\n"))
+
+    def test_a_saved_clue_an_own_name_decides_is_refused(self):
+        # a hand-made case whose clue next to a name containing A is met by the killer's own name, Maxwell, as well, as a
+        # file from before #52 might hold one: one line, in prove's words, and exit 1
+        import test_casefile
+        text = test_casefile.edited(test_casefile.set_to("rules", 2, ["next_to", "contains", "A", True]))
+        path = self.write("own-name.json", text)
+        self.assertEqual(run(["check", path]), (1, "", f"wrong-person: {path}: rule 3 is about who is next to the killer, "
+                                                       "and the killer's own name, 'Maxwell', fits it too\n"))
 
     def test_a_file_that_is_not_a_saved_case_is_refused(self):
         rows = [("empty.json", b"", "a saved case must be JSON"), ("latin.json", b"\xff", "a saved case must be UTF-8 text"),

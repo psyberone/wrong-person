@@ -35,7 +35,7 @@ TABLES = (("riddles", "0123456789abcdef" * 4), ("names", "fedcba9876543210" * 4)
 R = engine.Rule
 SMALL = engine.Board("Michael Maxwell Amber Carrie Edith Oscar Linda Simon Dennis Holly Jack Ruth".split(), (1, 2, 2, 3))
 NOTE = R("name", "is", "Michael", False)
-HAND_RULES = (R("line", "is", "Holly", False), R("name", "ends", "SLAY", True), R("next_to", "contains", "A", True), NOTE)
+HAND_RULES = (R("line", "is", "Holly", False), R("name", "ends", "SLAY", True), R("next_to", "ends", "NIGHT", False), NOTE)
 AMBER, MICHAEL, HOLLY = (wording.Riddle("the light between red and green"), wording.Riddle("the singer of Thriller"),
                          wording.Riddle("the plant that decks the halls", places=("US", "GB"), level="medium",
                                         keep_off=("Ivy",), who="the shrub"))
@@ -450,6 +450,18 @@ class Refusals(unittest.TestCase):
                 with self.assertRaises(ValueError) as refused:          # save will not write it either
                     casefile.save(casefile.Saved(case, HAND_MADE, TABLES))
                 self.assertEqual(str(refused.exception), said)
+
+    def test_a_saved_clue_an_own_name_decides_is_refused(self):
+        # a file saved by hand, or by a version from before #52, whose clue next to a name containing A is met by the
+        # killer's own name, Maxwell, as well: load refuses it in prove's words, and save will not write it
+        rules = HAND_RULES[:2] + (R("next_to", "contains", "A", True), NOTE)
+        words = "rule 3 is about who is next to the killer, and the killer's own name, 'Maxwell', fits it too"
+        with self.assertRaises(ValueError) as refused:
+            casefile.load(edited(set_to("rules", 2, ["next_to", "contains", "A", True])))
+        self.assertEqual(str(refused.exception), words)
+        with self.assertRaises(ValueError) as refused:
+            casefile.save(casefile.Saved(dataclasses.replace(HAND_CASE, rules=rules), HAND_MADE, TABLES))
+        self.assertEqual(str(refused.exception), words)
 
     def test_save_writes_only_a_record_laid_out_as_saved_says(self):
         def refused(start, **fields):
