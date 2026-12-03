@@ -3366,4 +3366,8 @@ FAULTS = [
     ("E967 [u13] prove counts its clues from 0 when one's own name decides one",
      ON + "test_a_case_whose_clue_one_s_own_name_decides_is_refused",
      [(C, "    for number, rule in enumerate(told, 1):\n        for what, at in", "    for number, rule in enumerate(told):\n        for what, at in")]),
+    ("E968 [u13] the printed rules do not say that next to is never above or below",
+     "test_engine.Wording.test_the_printed_rules_say_what_solvers_had_to_guess",
+     [(W, '"Next to: immediately left or right on the same line, never above or below. Near: "',
+          '"Next to: immediately left or right on the same line. Near: "')]),
 ]

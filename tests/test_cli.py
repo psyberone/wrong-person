@@ -49,9 +49,9 @@ SHEET_1 = "\n".join([
     '',
     ('Every clue is true of the killer. A list of letters means any one of them. A name contains a letter '
      'wherever it appears, its capital first letter included. Clues about a line, page or chapter count '
-     "the killer's own name too. Next to: immediately left or right on the same line. Near: touching in "
-     'any direction, diagonals included, on the same page. Next to and near clues are about other names, '
-     "never the killer's own."),
+     "the killer's own name too. Next to: immediately left or right on the same line, never above or below. "
+     'Near: touching in any direction, diagonals included, on the same page. Next to and near clues are about '
+     "other names, never the killer's own."),
     '',
     'Clues',
     "1. There is a name containing M on the killer's line.",

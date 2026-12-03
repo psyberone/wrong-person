@@ -805,14 +805,15 @@ class Wording(unittest.TestCase):
         self.assertIn("its capital first letter included", rules)   # "contains" counts the initial
         self.assertIn("never the killer's own", rules)              # neighbours leave the killer out
         self.assertIn("count the killer's own name too", rules)     # containers still count it
+        self.assertIn("same line, never above or below", rules)     # next to is never a name above or below (#52)
 
     def test_the_printed_rules_in_full(self):
         self.assertEqual(wording.RULES_TEXT,
                          "Every clue is true of the killer. A list of letters means any one of them. "
                          "A name contains a letter wherever it appears, its capital first letter included. "
                          "Clues about a line, page or chapter count the killer's own name too. "
-                         "Next to: immediately left or right on the same line. Near: touching in any "
-                         "direction, diagonals included, on the same page. "
+                         "Next to: immediately left or right on the same line, never above or below. Near: "
+                         "touching in any direction, diagonals included, on the same page. "
                          "Next to and near clues are about other names, never the killer's own.")
 
     def test_every_rule_in_the_space_has_a_sentence(self):
