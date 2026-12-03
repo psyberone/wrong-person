@@ -3,7 +3,9 @@ clues.py - picks a case's clues on a chapter's board, and proves the case before
 
 The clues a case may use are the engine's rules (engine.rule_space) on the letter sets
 below, less the rules about a named person that a clue may not be: a riddle clue points
-at the riddle person's line, or beside them, never at a whole page or chapter.
+at the riddle person's line, or beside them, never at a whole page or chapter. A case also
+leaves out every clue that the killer's or the arrested person's own name decides, or seems
+to (_own_name_decides).
 
 For speed while choosing, each rule's survivors on a board are held as one whole number,
 bit i set when suspect i satisfies the rule. Only the choosing reads them: the proof of a
@@ -70,6 +72,23 @@ def _masks(board, rules):
     return tuple(masks)
 
 
+def _own_name_decides(rule, board, i):
+    """Does suspect i's own name decide `rule`, or seem to? A made case holds no clue that the killer's or the arrested
+    person's own name decides (#52), though the rules still count it as they say: a clue next to or near someone is
+    about other names, and a clue on a line, page or chapter counts every name there.
+
+    So True for a letter clue next to or near suspect i, for or against, that their own name fits as well; and for a
+    letter clue for (not against) on their line, page or chapter that no name there but their own meets. Never for a
+    clue on the name itself, which is about the name openly; a clue against on a line, page or chapter, which a
+    suspect meets only when their own name does not match; or a clue about a person named by riddle."""
+    if rule.match == "is" or rule.scope == "name":
+        return False
+    if rule.scope in engine.NEIGHBOURS:
+        return engine.matches(rule.match, rule.value, board.upper[i])
+    return rule.positive and not any(engine.matches(rule.match, rule.value, board.upper[j])
+                                     for j in board.cells(rule.scope, i) if j != i)
+
+
 def _fit(kept, r, left, positive):
     """How far a clue that leaves `kept` of `r` falls from the curve's aim, as a whole number that sorts as the score
     abs(log(kept / aim)) does, less the bonus for a clue for (POSITIVE). The aim after this clue, with `left` clues to go
@@ -92,6 +111,9 @@ def _walk(setup, rules, masks, k, rng, *, riddles=(1, 2)):
     r * (2 / r) ** (1 / left) after the clue; the best few by fit (_fit) are drawn from with `rng`. At most two
     clues have one scope, one is a crime word, and no two share their match and letters. From `riddles[0]` to
     `riddles[1]` clues are about a person named by riddle, never the arrested person; the ones owed come first.
+
+    The walk takes the rules as it finds them: make_case hands it only those true of both the killer and the arrested
+    person and not decided by either's own name (_own_name_decides), so the walk never looks at a name.
     """
     board = setup.board
     killer, decoy, victim = (1 << board.index(name) for name in (setup.killer, setup.decoy, setup.victim))
@@ -166,7 +188,9 @@ def prove(case):
     and the person it strikes is the arrested person, who fits every clue; with the victim struck, as a solver strikes
     them for free, every clue is still needed; the victim is on the board and is neither the killer nor the arrested
     person. Each riddle clue is about the killer's line, or who is next to or near the killer, and never about the
-    arrested person or the killer. And with wording: each person a clue is about has a riddle, the riddles come in the
+    arrested person or the killer. No clue is decided, or seems decided, by the killer's or the arrested person's own
+    name (_own_name_decides), so a case saved by hand or by an older version that holds one is refused, with words that
+    name the clue and whose own name it is. And with wording: each person a clue is about has a riddle, the riddles come in the
     order Case gives, every rule prints (wording.sentence), and so do the arrest (wording.arrest) and the victim's
     riddle, neither of which may hold the person's name, as no clue's riddle may. What build_board keeps to about
     riddles is held again: the killer has no riddle, the victim's riddle is marked as one that may name a victim, no
@@ -234,6 +258,14 @@ def prove(case):
     for number in range(1, len(rules)):
         if engine.survivors(rules[:number - 1] + rules[number:] + (free,), board) == [killer]:
             raise ValueError(f"rule {number} is needed only to strike the victim, whom a solver strikes for free")
+    for number, rule in enumerate(told, 1):
+        for what, at in (("killer", killer), ("arrested person", decoy)):
+            if _own_name_decides(rule, board, at):
+                own = f"the {what}'s own name, {board.names[at]!r}"
+                if rule.scope in engine.NEIGHBOURS:
+                    raise ValueError(f"rule {number} is about who is {rule.scope.replace('_', ' ')} the {what}, and {own}, "
+                                     "fits it too")
+                raise ValueError(f"rule {number} is met on the {what}'s {rule.scope} only by {own}")
 
     riddles = case.riddles
     if not isinstance(riddles, tuple):
@@ -316,8 +348,11 @@ def make_case(table, seed, *, clues=5, riddles=(1, 2), shape=builder.CHAPTER_SHA
     a person named by riddle (at least one, and fewer than `clues`). One random.Random(seed) gives everything: up to
     BOARDS boards, each built by builder.build_board with a seed drawn from it and the board options given here
     (`shape`, `place`, `level`, `include`, `exclude`, `killer`, `killer_initial`, `names`, as build_board takes them),
-    and up to WALKS walks on each. The first walk to finish is the case: its clues are shuffled with the same
-    Random, and the note, Rule("name", "is", <arrested person>, False), goes last.
+    and up to WALKS walks on each. Before the walks on a board, the rules no walk may take are left out once: those
+    not true of both the killer and the arrested person, and those either one's own name decides (_own_name_decides),
+    so no clue is met, or seems met, through their own names; the walk itself is not changed by it. The first walk to
+    finish is the case: its clues are shuffled with the same Random, and the note, Rule("name", "is", <arrested
+    person>, False), goes last.
 
     A seed that is not a whole number 0 or more (True is not one), `clues` that is not a whole number 3 to 9, and
     `riddles` that is not such a pair are refused with a ValueError that starts by naming them; a board option is
@@ -356,8 +391,11 @@ def make_case(table, seed, *, clues=5, riddles=(1, 2), shape=builder.CHAPTER_SHA
                              "clue may be about")
         everyone = candidates(board, named)
         masks = _masks(board, everyone)
-        both = 1 << board.index(setup.killer) | 1 << board.index(setup.decoy)
-        kept = [at for at, mask in enumerate(masks) if mask & both == both]    # what no walk could take, left out once
+        pair = (board.index(setup.killer), board.index(setup.decoy))
+        both = 1 << pair[0] | 1 << pair[1]
+        # what no walk could take, left out once: a rule not true of both, or one either's own name decides
+        kept = [at for at, mask in enumerate(masks) if mask & both == both
+                and not any(_own_name_decides(everyone[at], board, i) for i in pair)]
         rules, masks = tuple(everyone[at] for at in kept), tuple(masks[at] for at in kept)
         for _ in range(WALKS):
             chosen = _walk(setup, rules, masks, clues, rng, riddles=(low, high))

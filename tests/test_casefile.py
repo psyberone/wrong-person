@@ -35,7 +35,7 @@ TABLES = (("riddles", "0123456789abcdef" * 4), ("names", "fedcba9876543210" * 4)
 R = engine.Rule
 SMALL = engine.Board("Michael Maxwell Amber Carrie Edith Oscar Linda Simon Dennis Holly Jack Ruth".split(), (1, 2, 2, 3))
 NOTE = R("name", "is", "Michael", False)
-HAND_RULES = (R("line", "is", "Holly", False), R("name", "ends", "SLAY", True), R("next_to", "contains", "A", True), NOTE)
+HAND_RULES = (R("line", "is", "Holly", False), R("name", "ends", "SLAY", True), R("next_to", "ends", "NIGHT", False), NOTE)
 AMBER, MICHAEL, HOLLY = (wording.Riddle("the light between red and green"), wording.Riddle("the singer of Thriller"),
                          wording.Riddle("the plant that decks the halls", places=("US", "GB"), level="medium",
                                         keep_off=("Ivy",), who="the shrub"))

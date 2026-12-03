@@ -1793,8 +1793,10 @@ WAYS_IN = [
       (None, "list or nothing", "names must be a list of names", "type")]),
     ("candidates", clues.candidates, [(BOARD, "none of these", "board must be an engine.Board", "type"),
                                       (["Ruth"], "list", "named people must be a list or a tuple", "value")]),
-    # The case of the worked example, with Ruth as its victim
-    ("prove", clues.prove, [(clues.Case(BOARD, tuple(CASE), "Maxwell", "Ruth", "Michael",
+    # The case of the worked example, with Ruth as its victim, and its clue next to a name containing A, which Maxwell's and
+    # Michael's own names fit, swapped for one that strikes the same suspects and neither own name fits (#52)
+    ("prove", clues.prove, [(clues.Case(BOARD, tuple(e.Rule("next_to", "ends", "NIGHT", False) if rule == e.Rule("next_to", "contains", "A")
+                                                     else rule for rule in CASE), "Maxwell", "Ruth", "Michael",
                                         (("Ruth", wording.Riddle("the gleaner in the fields")), ("Michael", wording.Riddle(RIDDLE))), 0),
                              "none of these", "case must be a clues.Case", "type")]),
     # Each keyword of make_case in turn, on a small board so the good call is quick, with a riddle table made here, so that
@@ -1815,7 +1817,7 @@ WAYS_IN = [
     # A case made by hand on the worked example's board, with one clue about Holly, as a record and as saved text written out
     # here, so that nothing in the package is called while this file is imported
     ("save", casefile.save, [(casefile.Saved(
-        clues.Case(BOARD, (e.Rule("line", "is", "Holly", False), e.Rule("name", "ends", "SLAY"), e.Rule("next_to", "contains", "A"),
+        clues.Case(BOARD, (e.Rule("line", "is", "Holly", False), e.Rule("name", "ends", "SLAY"), e.Rule("next_to", "ends", "NIGHT", False),
                            e.Rule("name", "is", "Michael", False)), "Maxwell", "Amber", "Michael",
                    (("Amber", wording.Riddle("the light between red and green")), ("Michael", wording.Riddle(RIDDLE)),
                     ("Holly", wording.Riddle("the plant that decks the halls"))), 0),
@@ -1824,7 +1826,7 @@ WAYS_IN = [
         "none of these", "saved must be a casefile.Saved", "type")]),
     ("load", casefile.load, [(json.dumps({
         "format": 1, "shape": list(SHAPE), "names": NAMES, "rules": [["line", "is", "Holly", False], ["name", "ends", "SLAY", True],
-                                                                     ["next_to", "contains", "A", True], ["name", "is", "Michael", False]],
+                                                                     ["next_to", "ends", "NIGHT", False], ["name", "is", "Michael", False]],
         "killer": "Maxwell", "victim": "Amber", "decoy": "Michael",
         "riddles": [[name, {"text": text, "places": None, "victim": True, "level": "easy", "keep_off": [], "who": None}]
                     for name, text in (("Amber", "the light between red and green"), ("Michael", RIDDLE),
