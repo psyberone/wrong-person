@@ -473,8 +473,9 @@ def again(case):
     return clues.Case(case.board, case.rules, case.killer, case.victim, case.decoy, case.riddles, case.seed)
 
 
-# Seed 1's case at the defaults, the same on every Python the package supports
-SEED_1_DIGEST = "137556d72462ebe54f823f82f81e0373a1f00c273d01f604be4942f2e7ad718b"
+# Seed 1's case at the defaults, the same on every Python the package supports. It moved for #56: the victim is drawn
+# among 42 riddles, not 80
+SEED_1_DIGEST = "5a5235cfb24f12fbb164381e0c8da45a1e3259f426a5cc95e532b7cb4db32c8e"
 
 
 def sweep(seeds):
@@ -587,8 +588,9 @@ class MakeCase(unittest.TestCase):
         self.assertTrue([name for name in self.case.board.names if name not in pool and name not in shipped_table()])
 
     def test_the_tries_go_on_to_the_last_walk_and_the_next_board(self):
-        # walks that fail as often as asked, then walk as before: seed 7 on this board finishes on its first walk (since #52
-        # left out the clues the killer's and the arrested person's own names decide, seed 1 needs seven)
+        # walks that fail as often as asked, then walk as before: seed 4 on this board finishes on its first walk (since #52
+        # left out the clues the killer's and the arrested person's own names decide, seed 1 needs more; seed 7, used
+        # here until #56 marked 38 riddles never the victim, no longer finishes on its first)
         def failing(times):
             calls, real = [], clues._walk
 
@@ -596,19 +598,19 @@ class MakeCase(unittest.TestCase):
                 calls.append(None)
                 return None if len(calls) <= times else real(*args, **options)
             return walk
-        first = clues.make_case(shipped_table(), 7, shape=(1, 2, 6, 4))
+        first = clues.make_case(shipped_table(), 4, shape=(1, 2, 6, 4))
         with mock.patch.object(clues, "_walk", failing(clues.WALKS - 1)):
-            self.assertEqual(clues.make_case(shipped_table(), 7, shape=(1, 2, 6, 4)).board, first.board)     # the last walk
+            self.assertEqual(clues.make_case(shipped_table(), 4, shape=(1, 2, 6, 4)).board, first.board)     # the last walk
         with mock.patch.object(clues, "_walk", failing(clues.WALKS)):
-            second = clues.make_case(shipped_table(), 7, shape=(1, 2, 6, 4))                                 # the next board
+            second = clues.make_case(shipped_table(), 4, shape=(1, 2, 6, 4))                                 # the next board
         self.assertNotEqual(second.board, first.board)
         made = again(second)
         self.assertIs(clues.prove(made), made)
         with mock.patch.object(clues, "_walk", failing(clues.WALKS * (clues.BOARDS - 1))):
-            clues.make_case(shipped_table(), 7, shape=(1, 2, 6, 4))                                          # the last board
+            clues.make_case(shipped_table(), 4, shape=(1, 2, 6, 4))                                          # the last board
         with mock.patch.object(clues, "_walk", failing(clues.WALKS * clues.BOARDS)):
             with self.assertRaises(ValueError):
-                clues.make_case(shipped_table(), 7, shape=(1, 2, 6, 4))
+                clues.make_case(shipped_table(), 4, shape=(1, 2, 6, 4))
         self.assertEqual((clues.BOARDS, clues.WALKS), (30, 200))
 
     def test_wrong_input_is_refused(self):

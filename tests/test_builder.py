@@ -4,12 +4,13 @@ Run from the repository root:  PYTHONPATH=src python3 -m unittest discover -s te
 """
 import hashlib
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from wrong_person import builder, engine, wording
+from wrong_person import builder, clues, engine, wording
 import per_mutant
 
 
@@ -19,7 +20,8 @@ def shipped_table():
     the tests that read it and leaves the rest of this file to run."""
     return wording.load_riddles()
 
-SEED_1 = "93c75637eede2f5c74e278db1948668f69d0d1308368bf4a3530fa4ae8f825ec"       # SHA-256 of seed 1's board: its names in order, then the killer, the victim and the arrested person
+# It moved for #56: the victim is drawn among 42 riddles, not 80
+SEED_1 = "18e76a63a7d4d3ba28c22ae8e019b01347de7894c347f627e3ddc26229b5cc2f"       # SHA-256 of seed 1's board: its names in order, then the killer, the victim and the arrested person
 
 
 def digest(setup):
@@ -428,6 +430,116 @@ class BuildBoard(unittest.TestCase):
         no_victim["Gus"] = [riddle("two", victim=False), riddle("three")]
         for seed in range(1, 11):          # and the victim's riddle is the one that may name a victim
             self.assertEqual(builder.build_board(no_victim, seed).riddles[0], ("Gus", riddle("three")), seed)
+
+
+# The riddles of the shipped table that may never name the victim (#56), written out here and not read from the table,
+# so a mark lost or added there fails a test
+NEVER_THE_VICTIM = frozenset({
+    ("Carrie", "Stephen King's prom queen"),
+    ("Nancy", "the teenage detective Miss Drew"),
+    ("Velma", "the member of Scooby-Doo's gang who keeps losing her glasses"),
+    ("Harry", "the boy wizard with the lightning scar"),
+    ("Dorothy", "the girl who followed the yellow brick road"),
+    ("Alice", "the girl who fell down the rabbit hole"),
+    ("Wendy", "the girl who flew to Neverland"),
+    ("Peter", "the boy who never grew up"),
+    ("Oliver", "the Dickens orphan who asked for more"),
+    ("Juliet", "the girl on the balcony in Verona"),
+    ("Luke", "the Skywalker who blew up the Death Star"),
+    ("Leia", "the princess of Star Wars"),
+    ("Kevin", "the boy left Home Alone"),
+    ("Ferris", "the teenager who took a famous Day Off"),
+    ("Marty", "the teenager who went Back to the Future"),
+    ("Jack", "the artist who drew Rose on the Titanic"),
+    ("Rose", "the Titanic passenger who promised she would never let go"),
+    ("Bart", "Homer Simpson's son"),
+    ("Lisa", "the Simpson who plays the saxophone"),
+    ("Ariel", "Disney's Little Mermaid"),
+    ("Peter", "Spider-Man's everyday first name"),
+    ("Ernie", "Bert's roommate on Sesame Street"),
+    ("Bert", "the Sesame Street character who loves pigeons"),
+    ("Belle", "the Beauty who fell for the Beast"),
+    ("Tom", "the cartoon cat who chases Jerry"),
+    ("Jerry", "the cartoon mouse who always escapes Tom"),
+    ("Kermit", "the frog who hosts The Muppet Show"),
+    ("Rudolph", "the reindeer with the red nose"),
+    ("Romeo", "Juliet's sweetheart"),
+    ("Kurt", "the lead singer of Nirvana"),
+    ("Vincent", "the painter of The Starry Night"),
+    ("Michael", "the singer of Thriller"),
+    ("Elvis", "the King of Rock and Roll"),
+    ("Whitney", "the singer of I Will Always Love You in The Bodyguard"),
+    ("Amelia", "the pilot who vanished over the Pacific in 1937"),
+    ("Abraham", "the president on the US penny"),
+    ("Freddie", "the lead singer of Queen"),
+    ("Dolly", "the singer of Jolene"),
+})
+
+
+def never_the_victim(table):
+    """The (name, text) pairs of the riddles in `table` that may not name the victim."""
+    return {(name, chosen.text) for name, riddles in table.items() for chosen in riddles if not chosen.victim}
+
+
+def saying_killer(table):
+    """The (name, text) pairs of the riddles in `table` that hold the word "killer", in any letter case."""
+    return {(name, chosen.text) for name, riddles in table.items() for chosen in riddles if "killer" in chosen.text.casefold()}
+
+
+class ShippedMarks(unittest.TestCase):
+    """The shipped table's marks (#56): the riddles that may never name the victim, and no riddle that says "killer".
+
+    That a riddle marked so is never drawn as the victim's, and that a table with no other riddle is refused, is held
+    on tables made by hand by test_a_short_pool_or_table_is_refused above, and on the shipped table by the band of
+    made cases below."""
+
+    def test_the_riddles_marked_never_the_victim_are_the_listed_ones(self):
+        self.assertEqual(len(NEVER_THE_VICTIM), 38)
+        self.assertEqual(never_the_victim(shipped_table()), NEVER_THE_VICTIM)
+        everyone = {(name, chosen.text) for name, riddles in shipped_table().items() for chosen in riddles}
+        self.assertEqual(len(everyone), 80)
+        self.assertEqual(len(everyone - NEVER_THE_VICTIM), 42)
+
+    def test_a_marked_riddle_holds_its_text_and_the_mark_and_nothing_more(self):
+        written = json.loads((Path(builder.__file__).parent / "riddles.json").read_text(encoding="utf-8"))
+        for name, riddles in written.items():
+            for entry in riddles if not name.startswith("_") else ():
+                if isinstance(entry, dict):
+                    self.assertEqual(entry, {"riddle": entry["riddle"], "victim": False}, name)
+                    self.assertIn((name, entry["riddle"]), NEVER_THE_VICTIM)
+                else:
+                    self.assertIsInstance(entry, str, name)
+                    self.assertNotIn((name, entry), NEVER_THE_VICTIM)
+
+    def test_a_mark_is_found_on_any_riddle_and_only_there(self):
+        table = {"Ann": [riddle("one"), riddle("two", victim=False)], "Bob": [riddle("three", victim=True)],
+                 "Cal": [riddle("four", victim=False, level="hard")]}
+        self.assertEqual(never_the_victim(table), {("Ann", "two"), ("Cal", "four")})
+        self.assertEqual(never_the_victim({"Ann": [riddle("one")]}), set())
+        # a riddle dropped from the list, or one more marked, is told apart from the shipped marks
+        self.assertNotEqual(NEVER_THE_VICTIM - {("Dolly", "the singer of Jolene")}, never_the_victim(shipped_table()))
+
+    def test_no_made_case_names_a_marked_riddle_as_the_victim(self):
+        # a band of seeds on a board of 48; under mutmut, where every mutant of the package reaches this test, a tenth of it
+        for seed in range(4 if "MUTANT_UNDER_TEST" in os.environ else 40):
+            case = clues.make_case(shipped_table(), seed, shape=(1, 2, 6, 4))
+            name, chosen = case.riddles[0]
+            self.assertEqual(name, case.victim, seed)
+            self.assertNotIn((name, chosen.text), NEVER_THE_VICTIM, seed)
+            self.assertTrue(chosen.victim, seed)
+
+    def test_no_shipped_riddle_says_killer(self):
+        self.assertEqual(saying_killer(shipped_table()), set())
+        everyone = {(name, chosen.text) for name, riddles in shipped_table().items() for chosen in riddles}
+        for reworded in (("Chucky", "the doll from Child's Play"), ("Michael", "the masked man from the Halloween movies"),
+                         ("Jason", "the hockey-masked man of Friday the 13th")):
+            self.assertIn(reworded, everyone)
+
+    def test_the_word_killer_is_found_in_any_letter_case(self):
+        table = {"Ann": [riddle("the KILLER doll"), riddle("the doll")], "Bob": [riddle("the Killers' singer")],
+                 "Cal": [riddle("the skilled one")], "Dee": [riddle("a serial killer", victim=False)]}
+        self.assertEqual(saying_killer(table), {("Ann", "the KILLER doll"), ("Bob", "the Killers' singer"),
+                                                ("Dee", "a serial killer")})
 
 
 # A riddle table and a name pool made by hand, for boards of twelve that take a thousandth of a second
