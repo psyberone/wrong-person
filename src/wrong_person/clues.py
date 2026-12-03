@@ -113,7 +113,7 @@ def _walk(setup, rules, masks, k, rng, *, riddles=(1, 2)):
     `riddles[1]` clues are about a person named by riddle, never the arrested person; the ones owed come first.
 
     The walk takes the rules as it finds them: make_case hands it only those true of both the killer and the arrested
-    person and not decided by either's own name (_own_name_decides), so the walk never looks at a name.
+    person and not decided by either's own name (_own_name_decides), so the walk never checks anyone's own name.
     """
     board = setup.board
     killer, decoy, victim = (1 << board.index(name) for name in (setup.killer, setup.decoy, setup.victim))
