@@ -190,10 +190,10 @@ def prove(case):
     person. Each riddle clue is about the killer's line, or who is next to or near the killer, and never about the
     arrested person or the killer. No clue is decided, or seems decided, by the killer's or the arrested person's own
     name (_own_name_decides), so a case saved by hand or by an older version that holds one is refused, with words that
-    name the clue and whose own name it is. And with wording: each person a clue is about has a riddle, the riddles come in the
-    order Case gives, every rule prints (wording.sentence), and so do the arrest (wording.arrest) and the victim's
-    riddle, neither of which may hold the person's name, as no clue's riddle may. What build_board keeps to about
-    riddles is held again: the killer has no riddle, the victim's riddle is marked as one that may name a victim, no
+    name the clue and whose own name it is. And with wording: each person a clue is about has a riddle, the riddles
+    come in the order Case gives, every rule prints (wording.sentence), and so do the arrest (wording.arrest) and the
+    victim's riddle, neither of which may hold the person's name, as no clue's riddle may. What build_board keeps to
+    about riddles is held again: the killer has no riddle, the victim's riddle is marked as one that may name a victim, no
     name a riddle keeps off is on the board, and no one on the board is a near-twin of a person named by riddle.
 
     Parts of the wrong kind are refused as well: a case that is not a Case, a board that is not an engine.Board, rules
