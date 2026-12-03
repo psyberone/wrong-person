@@ -520,13 +520,19 @@ class ShippedMarks(unittest.TestCase):
         self.assertNotEqual(NEVER_THE_VICTIM - {("Dolly", "the singer of Jolene")}, never_the_victim(shipped_table()))
 
     def test_no_made_case_names_a_marked_riddle_as_the_victim(self):
-        # a band of seeds on a board of 48; under mutmut, where every mutant of the package reaches this test, a tenth of it
-        for seed in range(4 if "MUTANT_UNDER_TEST" in os.environ else 40):
+        # a band of seeds on a board of 48. Under mutmut, where every mutant of the package reaches this test, three of
+        # them, found in 4 walks in all: 26 is the one of the band whose victim also has a riddle marked never the victim
+        mixed = []
+        for seed in (2, 4, 26) if "MUTANT_UNDER_TEST" in os.environ else range(40):
             case = clues.make_case(shipped_table(), seed, shape=(1, 2, 6, 4))
             name, chosen = case.riddles[0]
             self.assertEqual(name, case.victim, seed)
             self.assertNotIn((name, chosen.text), NEVER_THE_VICTIM, seed)
             self.assertTrue(chosen.victim, seed)
+            if not all(riddle.victim for riddle in shipped_table()[name]):
+                mixed.append(seed)
+        # one victim at least has a riddle marked never the victim as well, so the draw of the victim's riddle is held too
+        self.assertTrue(mixed)
 
     def test_no_shipped_riddle_says_killer(self):
         self.assertEqual(saying_killer(shipped_table()), set())

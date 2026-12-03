@@ -239,7 +239,10 @@ never name the victim, and no riddle that says "killer". They carry the tag
 `u14` for the work unit. The AI coding assistant planted them against its own
 change: a mark lost, a mark added, a marked riddle that holds more than its
 text and the mark, the word brought back, and the victim drawn among every
-riddle.
+riddle. E979, tag `u14r`, came from the first review of that unit: the band of
+made cases now reaches a victim who also has a riddle marked never the victim,
+in an ordinary run and under mutmut, so the draw of the victim's riddle is held
+on the shipped table too.
 """
 
 E, W, R, J, T = ("src/wrong_person/engine.py", "src/wrong_person/wording.py", "README.md",
@@ -3414,4 +3417,7 @@ FAULTS = [
      [(B, "    victims = [at for at, (_, usable) in enumerate(people) if any(riddle.victim for riddle in usable)]\n",
           "    victims = list(range(len(people)))\n"),
       (B, "    usable = [riddle for riddle in usable if riddle.victim]\n", "    pass\n")]),
+    ("E979 [u14r] the victim's riddle is drawn among all of the victim's riddles, marked or not",
+     "test_builder.ShippedMarks.test_no_made_case_names_a_marked_riddle_as_the_victim",
+     [(B, "    usable = [riddle for riddle in usable if riddle.victim]\n", "    pass\n")]),
 ]

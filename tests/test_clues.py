@@ -717,25 +717,27 @@ class MakeCase(unittest.TestCase):
                      shipped_table(), 1, clues=7, riddles=(6, 6), shape=(1, 2, 6, 4))
 
     def test_each_end_of_the_clue_count_builds(self):
-        # seeds that build quickly at each end: 3 clues on seed 1, 9 on seed 0
-        for count, seed in ((3, 1), (9, 0)):
+        # seeds that build quickly at each end: 3 clues on seed 1, 9 on seed 2 (seed 0 until #56, now 49 walks to seed 2's 1)
+        for count, seed in ((3, 1), (9, 2)):
             case = clues.make_case(shipped_table(), seed, clues=count)
             self.assertEqual(len(case.rules), count + 1)
             made = again(case)
             self.assertIs(clues.prove(made), made)
 
     def test_the_high_end_of_the_riddle_quota_is_kept(self):
-        # seed 20 at nine clues on a small board: allowed up to eight riddle clues, the walk takes two; held to one, one
+        # seed 173 at nine clues on a small board: allowed up to eight riddle clues, the walk takes two; held to one, one.
+        # Seed 20 until #56, which made it 203 walks; seed 173 takes 38
         options = {"clues": 9, "shape": (1, 2, 6, 4)}
         for quota, held in (((1, 8), 2), ((1, 1), 1)):
-            case = clues.make_case(shipped_table(), 20, riddles=quota, **options)
+            case = clues.make_case(shipped_table(), 173, riddles=quota, **options)
             self.assertEqual(sum(rule.match == "is" for rule in case.rules[:-1]), held, quota)
             made = again(case)
             self.assertIs(clues.prove(made), made)
 
     def test_the_riddle_quota_is_met(self):
-        # at the defaults a case holds one riddle clue; asked for two, it holds two
-        for seed in (1, 2, 3):
+        # at the defaults a case holds one riddle clue; asked for two, it holds two. Seeds that find two quickly: 53 walks
+        # in all, where seeds 1, 2 and 3, used until #56, took 1743
+        for seed in (14, 71, 72):
             case = clues.make_case(shipped_table(), seed, riddles=(2, 2))
             self.assertEqual(sum(rule.match == "is" for rule in case.rules[:-1]), 2, seed)
             made = again(case)
