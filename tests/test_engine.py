@@ -1630,10 +1630,12 @@ class RiddleRecords(unittest.TestCase):
         table = wording.load_riddles()
         kept = sorted((name, riddle.keep_off) for name, riddles in table.items() for riddle in riddles if riddle.keep_off)
         self.assertEqual(kept, [(owner, (name,)) for owner, name in printed])
-        # no riddle in the table carries a mark yet: each is its text with the defaults, and what it prints
+        # no riddle in the table carries a mark but the victim one: each is its text with the defaults, and what it
+        # prints, and 38 may never name the victim (#56; tests/test_builder.py pins which)
         for name, riddles in table.items():
             for riddle in riddles:
-                self.assertEqual(riddle, wording.Riddle(riddle.text, None, True, "easy", riddle.keep_off, None), name)
+                self.assertEqual(riddle, wording.Riddle(riddle.text, None, riddle.victim, "easy", riddle.keep_off, None), name)
+        self.assertEqual(sum(not riddle.victim for riddles in table.values() for riddle in riddles), 38)
 
     # ---- which riddles count for a place
     CODES = ("US", "GB-ENG", "GB-SCT", "GB-WLS", "GB-NIR", "GB", "GB-GBN")

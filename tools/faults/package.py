@@ -233,6 +233,16 @@ from the first review of that unit: the AI reviewers found that no test held
 the proof's refusal of a page or chapter clue, or its words, and that no test
 sent such a clue through a saved file; E969 to E971 are their faults, planted
 again, and E972 and E973 the AI coding assistant's, against the new tests.
+
+E974 and on came with the shipped table's marks (issue #56): 38 riddles that may
+never name the victim, and no riddle that says "killer". They carry the tag
+`u14` for the work unit. The AI coding assistant planted them against its own
+change: a mark lost, a mark added, a marked riddle that holds more than its
+text and the mark, the word brought back, and the victim drawn among every
+riddle. E979, tag `u14r`, came from the first review of that unit: the band of
+made cases now reaches a victim who also has a riddle marked never the victim,
+in an ordinary run and under mutmut, so the draw of the victim's riddle is held
+on the shipped table too.
 """
 
 E, W, R, J, T = ("src/wrong_person/engine.py", "src/wrong_person/wording.py", "README.md",
@@ -3389,4 +3399,25 @@ FAULTS = [
     ("E973 [u13r] check proves a saved case whose clue one's own name decides",
      CK + "test_a_saved_clue_an_own_name_decides_is_refused",
      [(C, "            if _own_name_decides(rule, board, at):", "            if False:")]),
+    ("E974 [u14] riddles.json: a riddle marked never the victim loses its mark",
+     "test_builder.ShippedMarks.test_the_riddles_marked_never_the_victim_are_the_listed_ones",
+     [(J, ' "Dolly": [{"riddle": "the singer of Jolene", "victim": false}],', ' "Dolly": ["the singer of Jolene"],')]),
+    ("E975 [u14] riddles.json: one riddle more is marked never the victim",
+     "test_builder.ShippedMarks.test_the_riddles_marked_never_the_victim_are_the_listed_ones",
+     [(J, ' "Norman": ["the motel owner in Psycho"],', ' "Norman": [{"riddle": "the motel owner in Psycho", "victim": false}],')]),
+    ("E976 [u14] riddles.json: a marked riddle holds a level as well, the one it would have anyway",
+     "test_builder.ShippedMarks.test_a_marked_riddle_holds_its_text_and_the_mark_and_nothing_more",
+     [(J, '{"riddle": "Stephen King\'s prom queen", "victim": false}',
+          '{"riddle": "Stephen King\'s prom queen", "victim": false, "level": "easy"}')]),
+    ("E977 [u14] riddles.json: a riddle says killer again",
+     "test_builder.ShippedMarks.test_no_shipped_riddle_says_killer",
+     [(J, '"the doll from Child\'s Play"', '"the killer doll from Child\'s Play"')]),
+    ("E978 [u14] the victim is drawn among every riddle, marked or not",
+     "test_builder.ShippedMarks.test_no_made_case_names_a_marked_riddle_as_the_victim",
+     [(B, "    victims = [at for at, (_, usable) in enumerate(people) if any(riddle.victim for riddle in usable)]\n",
+          "    victims = list(range(len(people)))\n"),
+      (B, "    usable = [riddle for riddle in usable if riddle.victim]\n", "    pass\n")]),
+    ("E979 [u14r] the victim's riddle is drawn among all of the victim's riddles, marked or not",
+     "test_builder.ShippedMarks.test_no_made_case_names_a_marked_riddle_as_the_victim",
+     [(B, "    usable = [riddle for riddle in usable if riddle.victim]\n", "    pass\n")]),
 ]

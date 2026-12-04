@@ -76,7 +76,9 @@ class SavedText(unittest.TestCase):
         return [saved_text(saved) for saved in self.made]
 
     def test_a_count_of_riddle_clues_other_than_one_is_told_in_the_plural(self):
-        case = clues.make_case(shipped_table(), 0, riddles=(2, 2))      # two riddle clues, inside DEFAULTS' 1 to 2
+        # two riddle clues, inside DEFAULTS' 1 to 2. Seed 72 finds them in 17 walks; seed 0, used here until #56 marked 38
+        # riddles never the victim, took 1646, and this test is reached by nearly every mutant of the saved case
+        case = clues.make_case(shipped_table(), 72, riddles=(2, 2))
         data = json.loads(casefile.save(casefile.Saved(case, DEFAULTS, TABLES)))
         data["made_with"]["riddles"] = [7, 8]
         with self.assertRaises(ValueError) as refused:

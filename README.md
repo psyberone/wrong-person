@@ -44,7 +44,10 @@ Early. What is here, and tested:
 - a starter table of riddles, small pieces of trivia that stand in for a name
   ("the singer of Thriller");
 - the board builder, which fills a board with names and picks the killer, the
-  victim and the person the police arrest;
+  victim and the person the police arrest. A riddle can be marked as one that
+  never names the victim, and the starter table marks every riddle for someone
+  under 21 or a child, an animal, a story of self-harm, a famous or public
+  death, or a death in the last year;
 - the generator, which composes a case from a starting number: it picks the
   clues, then proves the case with the rule engine and the wording before it
   hands it over. The same number gives the same case on every Python the
