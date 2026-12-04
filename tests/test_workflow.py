@@ -19,8 +19,11 @@ import re
 import runpy
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
+
+from wrong_person import wording
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -28,16 +31,23 @@ CHECKS = WORKFLOWS / "checks.yml"
 PYPROJECT = ROOT / "pyproject.toml"
 CONTRIBUTING = ROOT / "CONTRIBUTING.md"
 README = ROOT / "README.md"
+PACKAGE = Path(wording.__file__).resolve().parent         # src/wrong_person here, the installed package in the package job
 
 # Each action the workflow may use, and the one commit of it that has been looked at. A tag can be moved to other
 # code, and a hash alone could name a commit in someone's fork, so a new version is a change here as well as there.
 ACTIONS = {"actions/checkout": ("3d3c42e5aac5ba805825da76410c181273ba90b1", "v7.0.1"),
-           "actions/setup-python": ("6d4fd22b20465ccc0f7354476588e8df7c9ca0e0", "v7.1.0")}
+           "actions/setup-python": ("6d4fd22b20465ccc0f7354476588e8df7c9ca0e0", "v7.1.0"),
+           "actions/upload-artifact": ("cf430e030ddbb5b0abf93d22962f4752f3646cd9", "v7.0.2"),
+           "actions/download-artifact": ("9000827ccba6bdab643e8b6fd33ac0654aef8333", "v8.0.2")}
 CHECKOUT = "actions/checkout@" + ACTIONS["actions/checkout"][0]
 SETUP_PYTHON = "actions/setup-python@" + ACTIONS["actions/setup-python"][0]
+UPLOAD = "actions/upload-artifact@" + ACTIONS["actions/upload-artifact"][0]
+DOWNLOAD = "actions/download-artifact@" + ACTIONS["actions/download-artifact"][0]
 FROM_A_FORK = "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository"
-JOBS = ["tests", "coverage", "package", "mutation", "private-words", "faults", "all-checks"]
+JOBS = ["tests", "coverage", "package", "mutation-part", "mutation", "private-words", "faults", "all-checks"]
+CHECKED = [name for name in JOBS if name not in ("mutation-part", "all-checks")]    # the jobs All checks waits for
 INSTALL = "python -m pip install --group dev"
+PARTS = 4                                             # the mutation run is split in this many parts
 
 # Every `${{ }}` in the file, by where it is. None is in a script, and the only ones in a step's `env` are the secret,
 # a yes-or-no about forks, and the other jobs' results: nothing that a person typed.
@@ -46,6 +56,11 @@ EXPRESSIONS = {
     "concurrency.cancel-in-progress": ["github.event_name == 'pull_request'"],
     "jobs.tests.name": ["matrix.python-version"],
     "jobs.tests.steps.1.with.python-version": ["matrix.python-version"],
+    "jobs.mutation-part.name": ["matrix.part"],
+    "jobs.mutation-part.steps.3.env.MODULES": ["matrix.modules"],
+    "jobs.mutation-part.steps.4.env.MODULES": ["matrix.modules"],
+    "jobs.mutation-part.steps.5.with.name": ["matrix.part"],
+    "jobs.mutation.steps.2.env.PARTS": ["needs.mutation-part.result"],
     "jobs.private-words.steps.2.env.PRIVATE_WORDS": ["secrets.PRIVATE_WORDS"],
     "jobs.private-words.steps.2.env.PRIVATE_WORDS_FROM_FORK": [FROM_A_FORK],
     "jobs.all-checks.steps.0.env.TESTS": ["needs.tests.result"],
@@ -82,9 +97,26 @@ COMMANDS = {
                 '"$RUNNER_TEMP/clean/bin/python" -m unittest discover -s tests\n'
                 '"$RUNNER_TEMP/clean/bin/wrong-person" case 1 -o "$RUNNER_TEMP/c.json"\n'
                 '"$RUNNER_TEMP/clean/bin/wrong-person" check "$RUNNER_TEMP/c.json"\n'],
-    "mutation": [INSTALL,
-                 "python -m mutmut run\n"
-                 "python -m mutmut export-cicd-stats\n",
+    "mutation-part": [INSTALL,
+                      'read -ra modules <<< "$MODULES"\n'
+                      "globs=()\n"
+                      'for module in "${modules[@]}"; do\n'
+                      '  globs+=("wrong_person.$module.*")\n'
+                      "done\n"
+                      'python -m mutmut run "${globs[@]}"\n',
+                      'read -ra modules <<< "$MODULES"\n'
+                      "mkdir -p mutation-part/src/wrong_person\n"
+                      'for module in "${modules[@]}"; do\n'
+                      '  cp "mutants/src/wrong_person/$module.py.meta" mutation-part/src/wrong_person/\n'
+                      "done\n"],
+    "mutation": ['echo "mutation-part $PARTS"\n'
+                 'if [ "$PARTS" != success ]; then\n'
+                 '  echo "::error title=mutation::a part of the mutation run did not succeed, so the run is not whole"\n'
+                 "  exit 1\n"
+                 "fi\n",
+                 INSTALL,
+                 "python tools/mutation_parts.py",
+                 "python -m mutmut export-cicd-stats",
                  "python tools/mutation_floor.py"],
     "private-words": ['git fetch --quiet --no-tags --depth=2147483647 origin "$(git rev-parse HEAD)"',
                       "python3 -I tools/private_words.py"],
@@ -247,6 +279,30 @@ def words_of(page):
     return " ".join(page.read_text(encoding="utf-8").split())
 
 
+def split_wrongly(parts, modules):
+    """What is wrong with a split of the mutation run -> sentences; none when each module is in exactly one part.
+
+    `parts` maps each part to the modules it runs, and `modules` are the package's modules. A module in no part
+    would never be mutation tested; one in two would be run twice, and the second record to arrive would replace
+    the first; a name that is no module would run nothing.
+    """
+    wrong = []
+    for module in modules:
+        holding = [part for part, its in parts.items() if module in its]
+        if not holding:
+            wrong.append(f"{module} is in no part")
+        elif len(holding) > 1 or parts[holding[0]].count(module) > 1:
+            wrong.append(f"{module} is in more than one part: {holding}")
+    wrong += [f"part {part} names {name}, which is no module" for part, its in parts.items() for name in its if name not in modules]
+    wrong += [f"part {part} runs nothing" for part, its in parts.items() if not its]
+    return wrong
+
+
+def modules_of(package):
+    """The package's modules, as the parts of the mutation run name them: the file's path in the package, without `.py`."""
+    return sorted(path.relative_to(package).with_suffix("").as_posix() for path in package.rglob("*.py"))
+
+
 def load(script):
     """One of the scripts in tools/ as a module; they live outside the package, so they are loaded by path."""
     spec = importlib.util.spec_from_file_location(script.stem, script)
@@ -347,7 +403,8 @@ class Workflow(unittest.TestCase):
         self.assertEqual(list(self.jobs), JOBS)
         for name, job in self.jobs.items():
             with self.subTest(job=name):
-                allowed = {"name", "runs-on", "timeout-minutes", "steps", *{"tests": ["strategy"], "all-checks": ["if", "needs"]}.get(name, [])}
+                allowed = {"name", "runs-on", "timeout-minutes", "steps",
+                           *{"tests": ["strategy"], "mutation-part": ["strategy"], "mutation": ["if", "needs"], "all-checks": ["if", "needs"]}.get(name, [])}
                 self.assertEqual(set(job), allowed)
                 self.assertEqual(job["runs-on"], "ubuntu-24.04")
         for name, step in self.steps():
@@ -373,13 +430,15 @@ class Workflow(unittest.TestCase):
         used = [step["uses"] for _, step in self.steps() if "uses" in step]
         self.assertEqual(len(lines), len(used))
         self.assertEqual(set(lines), {f"- uses: {name}@{commit} # {version}" for name, (commit, version) in ACTIONS.items()})
-        self.assertEqual(set(used), {CHECKOUT, SETUP_PYTHON})
+        self.assertEqual(set(used), {CHECKOUT, SETUP_PYTHON, UPLOAD, DOWNLOAD})
         for name, (commit, version) in ACTIONS.items():
             with self.subTest(action=name):
                 self.assertRegex(commit, r"\A[0-9a-f]{40}\Z")
                 self.assertRegex(version, r"\Av[0-9]+\.[0-9]+\.[0-9]+\Z")
-        self.assertEqual(self.where("uses"), sorted(f"jobs.{name}.steps.{index}.uses" for name in JOBS[:-1]
-                                                    for index in range(1 if name in ("private-words", "faults") else 2)))
+        at = {"tests": [0, 1], "coverage": [0, 1], "package": [0, 1], "mutation-part": [0, 1, 5], "mutation": [0, 1, 4],
+              "private-words": [0], "faults": [0]}
+        self.assertEqual(list(at), JOBS[:-1])
+        self.assertEqual(self.where("uses"), sorted(f"jobs.{name}.steps.{index}.uses" for name, steps in at.items() for index in steps))
 
     def test_every_checkout_drops_the_token_it_was_given(self):
         checkouts = [(name, step) for name, step in self.steps() if step.get("uses", "").startswith("actions/checkout@")]
@@ -390,7 +449,7 @@ class Workflow(unittest.TestCase):
                 self.assertIs(step, self.jobs[name]["steps"][0])
 
     def test_python_is_set_up_from_the_matrix_or_at_one_version(self):
-        for name in ("tests", "coverage", "package", "mutation"):
+        for name in ("tests", "coverage", "package", "mutation-part", "mutation"):
             with self.subTest(job=name):
                 version = "${{ matrix.python-version }}" if name == "tests" else "3.14"
                 self.assertEqual(self.jobs[name]["steps"][1], {"uses": SETUP_PYTHON, "with": {"python-version": version}})
@@ -402,7 +461,8 @@ class Workflow(unittest.TestCase):
                 found[".".join(path)] = [said.strip() for said in re.findall(r"\$\{\{(.*?)\}\}", value)]
                 self.assertEqual(value.count("${{"), len(found[".".join(path)]), value)
         self.assertEqual(found, EXPRESSIONS)
-        self.assertEqual(self.where("env"), ["jobs.all-checks.steps.0.env", "jobs.private-words.steps.2.env"])
+        self.assertEqual(self.where("env"), ["jobs.all-checks.steps.0.env", "jobs.mutation-part.steps.3.env", "jobs.mutation-part.steps.4.env",
+                                             "jobs.mutation.steps.2.env", "jobs.private-words.steps.2.env"])
         for name, step in self.steps():
             self.assertNotIn("${{", step.get("run", ""), name)
             self.assertNotIn("github.", step.get("run", ""), name)
@@ -434,17 +494,21 @@ class Workflow(unittest.TestCase):
             with self.subTest(job=name, step=step.get("name")):
                 self.assertNotRegex(step.get("run", ""), r"\|\||set \+e|set \+o|;\s*true\b|&&\s*true\b|\|\s*true\b")
 
-    def test_no_job_or_step_runs_only_sometimes_but_all_checks_runs_always(self):
-        self.assertEqual(self.where("if"), ["jobs.all-checks.if"])
+    def test_no_job_or_step_runs_only_sometimes_but_all_checks_and_mutation_run_always(self):
+        """Each of the two says for itself that a job it waits for did not succeed, so neither may be skipped when one fails."""
+        self.assertEqual(self.where("if"), ["jobs.all-checks.if", "jobs.mutation.if"])
         self.assertEqual(self.jobs["all-checks"]["if"], "always()")
-        self.assertEqual(self.where("needs"), ["jobs.all-checks.needs"])
+        self.assertEqual(self.jobs["mutation"]["if"], "always()")
+        self.assertEqual(self.where("needs"), ["jobs.all-checks.needs", "jobs.mutation.needs"])
+        self.assertEqual(self.jobs["mutation"]["needs"], ["mutation-part"])
 
     def test_all_checks_waits_for_every_other_job_and_is_told_each_result(self):
         last = self.jobs["all-checks"]
         self.assertEqual(last["name"], "All checks")                                # the name the protection on main waits for
-        self.assertEqual(last["needs"], JOBS[:-1])
+        self.assertEqual(last["needs"], CHECKED)                                    # the parts of the mutation run reach it through `mutation`
+        self.assertEqual(CHECKED, ["tests", "coverage", "package", "mutation", "private-words", "faults"])
         self.assertEqual(len(last["steps"]), 1)
-        self.assertEqual(list(last["steps"][0]["env"].values()), ["${{ needs." + name + ".result }}" for name in JOBS[:-1]])
+        self.assertEqual(list(last["steps"][0]["env"].values()), ["${{ needs." + name + ".result }}" for name in CHECKED])
 
     def test_all_checks_fails_unless_every_job_succeeded(self):
         """The step's own script, run here by bash as GitHub runs it, with each result a job can have."""
@@ -473,7 +537,8 @@ class Workflow(unittest.TestCase):
 
     def test_every_job_has_a_time_limit_and_the_scans_own_limit_on_git_is_well_inside_its_jobs(self):
         self.assertEqual({name: job["timeout-minutes"] for name, job in self.jobs.items()},
-                         {"tests": "10", "coverage": "10", "package": "10", "mutation": "30", "private-words": "5", "faults": "30", "all-checks": "5"})
+                         {"tests": "10", "coverage": "10", "package": "10", "mutation-part": "30", "mutation": "10", "private-words": "5", "faults": "30",
+                          "all-checks": "5"})
         self.assertLessEqual(2 * load(ROOT / "tools" / "private_words.py").GIT_SECONDS, 60 * int(self.jobs["private-words"]["timeout-minutes"]))
 
     def test_the_planted_faults_are_stopped_by_their_own_limits_before_their_jobs(self):
@@ -490,6 +555,143 @@ class Workflow(unittest.TestCase):
         self.assertIn(f'requires-python = ">={oldest}"', table(PYPROJECT.read_text(encoding="utf-8"), "project"))
         self.assertIn(f"The package needs nothing but Python {oldest} or newer.", words_of(CONTRIBUTING))
         self.assertIn(f"The package needs Python {oldest} or newer", words_of(README))
+
+
+class MutationParts(unittest.TestCase):
+    """The mutation run is split in parts, so that a slow runner cannot take it past its time limit.
+
+    Each part runs mutmut on a fixed set of modules and sends back mutmut's records of those modules only. The job
+    named `mutation` puts the records together, sees that every module is there with every mutant tried, and holds
+    the share killed to the floor, as one run would.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.jobs = read(CHECKS.read_text(encoding="utf-8"))["jobs"]
+        cls.part, cls.whole = cls.jobs["mutation-part"], cls.jobs["mutation"]
+
+    def parts(self):
+        """Each part, by its name, and the modules it runs."""
+        return {part["part"]: part["modules"].split(" ") for part in self.part["strategy"]["matrix"]["include"]}
+
+    def bash(self, script, folder, **env):
+        bash = shutil.which("bash")
+        if not bash:
+            self.skipTest("there is no bash here to run the step's script with")
+        return subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", script], capture_output=True, text=True, timeout=60,
+                              cwd=folder, env={"PATH": os.environ["PATH"], **env})
+
+    def test_there_are_four_parts_and_each_runs_whole_without_stopping_the_others(self):
+        self.assertEqual(self.part["name"], "mutation part ${{ matrix.part }}")
+        self.assertEqual(set(self.part["strategy"]), {"fail-fast", "matrix"})
+        self.assertEqual(self.part["strategy"]["fail-fast"], "false")
+        self.assertEqual(list(self.part["strategy"]["matrix"]), ["include"])
+        self.assertEqual([set(part) for part in self.part["strategy"]["matrix"]["include"]], [{"part", "modules"}] * PARTS)
+        self.assertEqual(list(self.parts()), [str(number) for number in range(1, PARTS + 1)])
+
+    def test_every_module_of_the_package_is_in_exactly_one_part(self):
+        modules = modules_of(PACKAGE)
+        self.assertIn("engine", modules)
+        self.assertIn("__init__", modules)
+        self.assertEqual(split_wrongly(self.parts(), modules), [])
+        for part, its in self.parts().items():
+            with self.subTest(part=part):
+                self.assertRegex(" ".join(its), r"\A[A-Za-z_][A-Za-z0-9_]*( [A-Za-z_][A-Za-z0-9_]*)*\Z")    # one space between names
+
+    def test_a_split_that_leaves_a_module_out_or_runs_it_twice_is_wrong(self):
+        modules = ["a", "b", "c"]
+        self.assertEqual(split_wrongly({"1": ["a", "b"], "2": ["c"]}, modules), [])
+        self.assertEqual(split_wrongly({"1": ["a"], "2": ["c"]}, modules), ["b is in no part"])
+        self.assertEqual(split_wrongly({"1": ["a", "b"], "2": ["c", "b"]}, modules), ["b is in more than one part: ['1', '2']"])
+        self.assertEqual(split_wrongly({"1": ["a", "b", "b"], "2": ["c"]}, modules), ["b is in more than one part: ['1']"])
+        self.assertEqual(split_wrongly({"1": ["a", "b"], "2": ["c", "d"]}, modules), ["part 2 names d, which is no module"])
+        self.assertEqual(split_wrongly({"1": ["a", "b", "c"], "2": []}, modules), ["part 2 runs nothing"])
+        self.assertEqual(split_wrongly({}, modules), ["a is in no part", "b is in no part", "c is in no part"])
+
+    def test_a_module_in_a_folder_of_the_package_is_named_by_its_path(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("__init__.py", "engine.py", "deep/er.py", "riddles.json"):
+                (Path(folder) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(folder) / name).write_text("", encoding="utf-8")
+            self.assertEqual(modules_of(Path(folder)), ["__init__", "deep/er", "engine"])
+
+    def test_each_part_plants_its_own_modules_mutants_and_sends_back_their_records_for_a_day(self):
+        steps = [{key: value for key, value in step.items() if key != "name"} for step in self.part["steps"]]
+        own = {"MODULES": "${{ matrix.modules }}"}
+        self.assertEqual(steps, [{"uses": CHECKOUT, "with": {"persist-credentials": "false"}},
+                                 {"uses": SETUP_PYTHON, "with": {"python-version": "3.14"}},
+                                 {"run": INSTALL},
+                                 {"env": own, "run": COMMANDS["mutation-part"][1]},
+                                 {"env": own, "run": COMMANDS["mutation-part"][2]},
+                                 {"uses": UPLOAD, "with": {"name": "mutation-part-${{ matrix.part }}", "path": "mutation-part/",
+                                                           "if-no-files-found": "error", "retention-days": "1"}}])
+
+    def test_the_mutation_job_puts_the_parts_together_and_holds_them_to_the_floor(self):
+        steps = [{key: value for key, value in step.items() if key != "name"} for step in self.whole["steps"]]
+        self.assertEqual(self.whole["name"], "mutation")                       # the name All checks and the protection on main know
+        self.assertEqual(steps, [{"uses": CHECKOUT, "with": {"persist-credentials": "false"}},
+                                 {"uses": SETUP_PYTHON, "with": {"python-version": "3.14"}},
+                                 {"env": {"PARTS": "${{ needs.mutation-part.result }}"}, "run": COMMANDS["mutation"][0]},
+                                 {"run": INSTALL},
+                                 {"uses": DOWNLOAD, "with": {"pattern": "mutation-part-*", "merge-multiple": "true", "path": "mutants"}},
+                                 {"run": "python tools/mutation_parts.py"},
+                                 {"run": "python -m mutmut export-cicd-stats"},
+                                 {"run": "python tools/mutation_floor.py"}])
+
+    def test_a_part_runs_mutmut_on_its_own_modules_and_no_others(self):
+        """With a stand-in for python that writes down what it was asked to run. A file in the folder whose name the
+        pattern would match shows that bash hands mutmut the pattern and not the file."""
+        with tempfile.TemporaryDirectory() as folder:
+            bin_ = Path(folder) / "bin"
+            bin_.mkdir()
+            (bin_ / "python").write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ASKED"\n', encoding="utf-8")
+            (bin_ / "python").chmod(0o755)
+            (Path(folder) / "wrong_person.engine.x").write_text("", encoding="utf-8")
+            asked = Path(folder) / "asked"
+            ran = subprocess.run([shutil.which("bash") or "bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", COMMANDS["mutation-part"][1]],
+                                 capture_output=True, text=True, timeout=60, cwd=folder,
+                                 env={"PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}", "MODULES": "engine __init__", "ASKED": str(asked)})
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+            self.assertEqual(asked.read_text(encoding="utf-8").splitlines(),
+                             ["-m", "mutmut", "run", "wrong_person.engine.*", "wrong_person.__init__.*"])
+
+    def test_a_part_sends_back_the_records_of_its_own_modules_only(self):
+        with tempfile.TemporaryDirectory() as folder:
+            records = Path(folder) / "mutants" / "src" / "wrong_person"
+            records.mkdir(parents=True)
+            for module in ("engine", "wording", "cli"):
+                (records / f"{module}.py.meta").write_text(f'{{"module": "{module}"}}', encoding="utf-8")
+            ran = self.bash(COMMANDS["mutation-part"][2], folder, MODULES="engine wording")
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+            sent = Path(folder) / "mutation-part"
+            self.assertEqual(sorted(path.relative_to(sent).as_posix() for path in sent.rglob("*") if path.is_file()),
+                             ["src/wrong_person/engine.py.meta", "src/wrong_person/wording.py.meta"])
+            self.assertEqual((sent / "src" / "wrong_person" / "wording.py.meta").read_text(encoding="utf-8"), '{"module": "wording"}')
+
+    def test_a_part_whose_module_has_no_record_fails(self):
+        with tempfile.TemporaryDirectory() as folder:
+            records = Path(folder) / "mutants" / "src" / "wrong_person"
+            records.mkdir(parents=True)
+            (records / "engine.py.meta").write_text("{}", encoding="utf-8")
+            ran = self.bash(COMMANDS["mutation-part"][2], folder, MODULES="engine clues")
+            self.assertNotEqual(ran.returncode, 0)
+            self.assertIn("clues.py.meta", ran.stderr)
+
+    def test_the_mutation_job_fails_unless_every_part_succeeded(self):
+        script = COMMANDS["mutation"][0]
+        with tempfile.TemporaryDirectory() as folder:
+            ran = self.bash(script, folder, PARTS="success")
+            self.assertEqual(ran.returncode, 0, ran.stdout)
+            self.assertEqual(ran.stdout, "mutation-part success\n")
+            for result in ("failure", "cancelled", "skipped", "", "success-ish", "Success"):
+                with self.subTest(result=result):
+                    ran = self.bash(script, folder, PARTS=result)
+                    self.assertEqual(ran.returncode, 1, ran.stdout)
+                    self.assertIn("::error title=mutation::", ran.stdout)
+
+    def test_the_mutation_job_has_time_for_its_work_and_each_part_for_its_own(self):
+        self.assertEqual(self.part["timeout-minutes"], "30")
+        self.assertEqual(self.whole["timeout-minutes"], "10")
 
 
 class Floors(unittest.TestCase):
@@ -571,15 +773,21 @@ class Floors(unittest.TestCase):
         self.assertIn(block, CONTRIBUTING.read_text(encoding="utf-8"))
 
     def test_the_page_gives_the_mutation_jobs_own_commands_after_clearing_mutmuts_copy(self):
-        """Every line the job runs after its install, in its order and with `python3` for the runner's `python`, after an `rm`.
+        """One whole run of mutmut where GitHub runs it in parts, then every line the `mutation` job runs on the parts'
+        records, in its order and with `python3` for the runner's `python`; all after an `rm`.
+
+        A part's run is the whole run narrowed to its modules, so on a contributor's computer, where no time limit
+        applies, one run gives the records that the parts give together.
 
         GitHub starts from a fresh copy, and a contributor's folder does not. mutmut copies the source, the tests and what
         `also_copy` lists into mutants/, and never takes a file out of it, so a file taken out of the repository stays in
         that copy, and a test that looks at every file there fails on a repository that is right.
         """
-        the_jobs = "".join(step if step.endswith("\n") else step + "\n" for step in COMMANDS["mutation"][1:])
+        self.assertTrue(COMMANDS["mutation-part"][1].endswith('\npython -m mutmut run "${globs[@]}"\n'))
+        self.assertEqual(COMMANDS["mutation"][1], INSTALL)
+        the_jobs = "python -m mutmut run\n" + "".join(step + "\n" for step in COMMANDS["mutation"][2:])
         here = re.sub(r"(?m)^python ", "python3 ", the_jobs)
-        self.assertEqual(here.count("python3 "), 3)
+        self.assertEqual(here.count("python3 "), 4)
         self.assertIn("\nrm -rf mutants\n" + here + "\n", CONTRIBUTING.read_text(encoding="utf-8"))
 
 
