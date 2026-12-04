@@ -575,6 +575,7 @@ class MutationParts(unittest.TestCase):
         return {part["part"]: part["modules"].split(" ") for part in self.part["strategy"]["matrix"]["include"]}
 
     def bash(self, script, folder, **env):
+        """A step's own script, read from the workflow, run by bash as GitHub runs it, in `folder`, with `env` and PATH."""
         bash = shutil.which("bash")
         if not bash:
             self.skipTest("there is no bash here to run the step's script with")
@@ -648,9 +649,8 @@ class MutationParts(unittest.TestCase):
             (bin_ / "python").chmod(0o755)
             (Path(folder) / "wrong_person.engine.x").write_text("", encoding="utf-8")
             asked = Path(folder) / "asked"
-            ran = subprocess.run([shutil.which("bash") or "bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", COMMANDS["mutation-part"][1]],
-                                 capture_output=True, text=True, timeout=60, cwd=folder,
-                                 env={"PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}", "MODULES": "engine __init__", "ASKED": str(asked)})
+            ran = self.bash(self.part["steps"][3]["run"], folder, PATH=f"{bin_}{os.pathsep}{os.environ['PATH']}", MODULES="engine __init__",
+                            ASKED=str(asked))
             self.assertEqual(ran.returncode, 0, ran.stderr)
             self.assertEqual(asked.read_text(encoding="utf-8").splitlines(),
                              ["-m", "mutmut", "run", "wrong_person.engine.*", "wrong_person.__init__.*"])
@@ -661,7 +661,7 @@ class MutationParts(unittest.TestCase):
             records.mkdir(parents=True)
             for module in ("engine", "wording", "cli"):
                 (records / f"{module}.py.meta").write_text(f'{{"module": "{module}"}}', encoding="utf-8")
-            ran = self.bash(COMMANDS["mutation-part"][2], folder, MODULES="engine wording")
+            ran = self.bash(self.part["steps"][4]["run"], folder, MODULES="engine wording")
             self.assertEqual(ran.returncode, 0, ran.stderr)
             sent = Path(folder) / "mutation-part"
             self.assertEqual(sorted(path.relative_to(sent).as_posix() for path in sent.rglob("*") if path.is_file()),
@@ -673,12 +673,12 @@ class MutationParts(unittest.TestCase):
             records = Path(folder) / "mutants" / "src" / "wrong_person"
             records.mkdir(parents=True)
             (records / "engine.py.meta").write_text("{}", encoding="utf-8")
-            ran = self.bash(COMMANDS["mutation-part"][2], folder, MODULES="engine clues")
+            ran = self.bash(self.part["steps"][4]["run"], folder, MODULES="engine clues")
             self.assertNotEqual(ran.returncode, 0)
             self.assertIn("clues.py.meta", ran.stderr)
 
     def test_the_mutation_job_fails_unless_every_part_succeeded(self):
-        script = COMMANDS["mutation"][0]
+        script = self.whole["steps"][2]["run"]
         with tempfile.TemporaryDirectory() as folder:
             ran = self.bash(script, folder, PARTS="success")
             self.assertEqual(ran.returncode, 0, ran.stdout)
