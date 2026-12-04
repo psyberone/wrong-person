@@ -292,7 +292,7 @@ def split_wrongly(parts, modules):
         if not holding:
             wrong.append(f"{module} is in no part")
         elif len(holding) > 1 or parts[holding[0]].count(module) > 1:
-            wrong.append(f"{module} is in more than one part: {holding}")
+            wrong.append(f"{module} is run more than once, by parts {holding}")
     wrong += [f"part {part} names {name}, which is no module" for part, its in parts.items() for name in its if name not in modules]
     wrong += [f"part {part} runs nothing" for part, its in parts.items() if not its]
     return wrong
@@ -602,8 +602,8 @@ class MutationParts(unittest.TestCase):
         modules = ["a", "b", "c"]
         self.assertEqual(split_wrongly({"1": ["a", "b"], "2": ["c"]}, modules), [])
         self.assertEqual(split_wrongly({"1": ["a"], "2": ["c"]}, modules), ["b is in no part"])
-        self.assertEqual(split_wrongly({"1": ["a", "b"], "2": ["c", "b"]}, modules), ["b is in more than one part: ['1', '2']"])
-        self.assertEqual(split_wrongly({"1": ["a", "b", "b"], "2": ["c"]}, modules), ["b is in more than one part: ['1']"])
+        self.assertEqual(split_wrongly({"1": ["a", "b"], "2": ["c", "b"]}, modules), ["b is run more than once, by parts ['1', '2']"])
+        self.assertEqual(split_wrongly({"1": ["a", "b", "b"], "2": ["c"]}, modules), ["b is run more than once, by parts ['1']"])
         self.assertEqual(split_wrongly({"1": ["a", "b"], "2": ["c", "d"]}, modules), ["part 2 names d, which is no module"])
         self.assertEqual(split_wrongly({"1": ["a", "b", "c"], "2": []}, modules), ["part 2 runs nothing"])
         self.assertEqual(split_wrongly({}, modules), ["a is in no part", "b is in no part", "c is in no part"])
