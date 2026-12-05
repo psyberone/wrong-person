@@ -48,7 +48,7 @@ LACKING = object()
 # The plain words the page may write in backticks: the marks GitHub reads as commands, an option, the jobs, a branch, folders and
 # tools that are not files of this repository, Python's errors, and the names of variables in the environment.
 WORDS = frozenset({"##[", "::", "--no-skips", "faults", "private-words", "tests", "main", "mutants", "setuptools", "__pycache__",
-                   "ValueError", "OSError", "PRIVATE_WORDS", "PRIVATE_WORDS_FROM_FORK", "GITHUB_EVENT_PATH", "PLANTED_FAULTS_DEPTH"})
+                   "mutation", "mutation-part", "ValueError", "OSError", "PRIVATE_WORDS", "PRIVATE_WORDS_FROM_FORK", "GITHUB_EVENT_PATH", "PLANTED_FAULTS_DEPTH"})
 
 
 def spans(page):

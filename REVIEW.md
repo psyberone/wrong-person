@@ -252,8 +252,20 @@ a terminal, or on GitHub to the run's log.
 - In: one optional argument, the name of the summary file that the mutation tool
   writes, and that file.
 - Out: one sentence, which can quote a value from the summary in Python's own
-  form. Unlike the other two scripts, it prints a file name it is given as it
+  form. Unlike the other scripts, it prints a file name it is given as it
   stands; on GitHub it is given none.
+
+`tools/mutation_parts.py` sees that a mutation run is whole before it is counted.
+
+- In: no arguments; the names of the package's Python files, found under
+  `src/wrong_person/`, and for each the record the mutation tool keeps of it in
+  the `mutants` folder, read to 16 MB at most. On GitHub those records come from
+  the four `mutation-part` jobs.
+- Out: one line for each module whose record is missing or has a mutant that
+  was never tried, with the module's name and, for an untried mutant, the name
+  of the first one; then a closing line that the run is not whole. Otherwise
+  one line with the counts. A name that is not plain, a module's or a mutant's,
+  is printed in quotes on one line, with `##[` broken up. It writes no file.
 
 ### The workflow, `.github/workflows/checks.yml`
 
@@ -268,9 +280,11 @@ a terminal, or on GitHub to the run's log.
   though what they need in turn is not pinned; `setuptools`, at any version that
   `pyproject.toml` allows, to build the wheel; and, in the `private-words` job,
   the history behind the commit under test.
-- Out: the run's log and its results. Nothing is uploaded, published or written
-  back to the repository. What the tools leave behind (the `mutants` folder, the
-  coverage data, the build folders) is ignored by git.
+- Out: the run's log and its results; and each `mutation-part` job's records of
+  its own modules, uploaded with GitHub's own action as an artifact of the run,
+  kept for one day, and read back by the `mutation` job. Nothing is published or
+  written back to the repository. What the tools leave behind (the `mutants`
+  folder, the coverage data, the build folders) is ignored by git.
 
 ### Everything else
 

@@ -109,10 +109,33 @@ jobs:
           "$RUNNER_TEMP/clean/bin/wrong-person" case 1 -o "$RUNNER_TEMP/c.json"
           "$RUNNER_TEMP/clean/bin/wrong-person" check "$RUNNER_TEMP/c.json"
 
-  mutation:
-    name: mutation
+  mutation-part:
+    # The mutation run, split in parts so that a slow runner cannot take it past its
+    # time limit. Each part runs mutmut on its own modules and sends back mutmut's
+    # records of those modules only; the job below puts them together.
+    name: mutation part ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Balanced on how long mutmut spent on each module's mutants in one whole
+        # run (3,434 mutants, 2026-12-04, in a container with 4 CPUs): clues
+        # 24.6%, cli 23.2%, casefile 21.6%, wording 14.3%, builder 8.2%, engine
+        # 8.1%; __init__ and __main__ have none. Parts: 24.6%, 23.2%, 29.7%, 22.5%.
+        # On GitHub one whole run (47362065838) took 12 minutes over its mutants,
+        # so a part spends about 3 on its own, after mutmut's stats pass (7) and
+        # a clean run of the tests that reach its modules (2 at most): about 13
+        # minutes a part, against a limit of 30.
+        include:
+          - part: "1"
+            modules: "clues __init__"
+          - part: "2"
+            modules: "cli __main__"
+          - part: "3"
+            modules: "casefile engine"
+          - part: "4"
+            modules: "wording builder"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,10 +145,72 @@ jobs:
           python-version: "3.14"
       - name: Install the pinned development tools
         run: python -m pip install --group dev
-      - name: Plant the mutants and run the tests against each
+      - name: Plant this part's mutants and run the tests against each
+        # mutmut names a mutant wrong_person.<module>.x_<function>__mutmut_<n>, and
+        # runs only the mutants whose names match the patterns it is given.
+        env:
+          MODULES: ${{ matrix.modules }}
         run: |
-          python -m mutmut run
-          python -m mutmut export-cicd-stats
+          read -ra modules <<< "$MODULES"
+          globs=()
+          for module in "${modules[@]}"; do
+            globs+=("wrong_person.$module.*")
+          done
+          python -m mutmut run "${globs[@]}"
+      - name: Keep the records of this part's own modules
+        # mutmut writes a record for every module, and in the others no mutant
+        # was tried. cp fails the step when a module of this part has no record.
+        env:
+          MODULES: ${{ matrix.modules }}
+        run: |
+          read -ra modules <<< "$MODULES"
+          mkdir -p mutation-part/src/wrong_person
+          for module in "${modules[@]}"; do
+            cp "mutants/src/wrong_person/$module.py.meta" mutation-part/src/wrong_person/
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-part-${{ matrix.part }}
+          path: mutation-part/
+          if-no-files-found: error
+          retention-days: 1
+
+  mutation:
+    name: mutation
+    # The parts above, put together and held to the floor as one run would be. It
+    # runs even when a part failed or was stopped, to say so and fail.
+    if: always()
+    needs: [mutation-part]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Every part must have succeeded
+        env:
+          PARTS: ${{ needs.mutation-part.result }}
+        run: |
+          echo "mutation-part $PARTS"
+          if [ "$PARTS" != success ]; then
+            echo "::error title=mutation::a part of the mutation run did not succeed, so the run is not whole"
+            exit 1
+          fi
+      - name: Install the pinned development tools
+        run: python -m pip install --group dev
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutation-part-*
+          merge-multiple: true
+          path: mutants
+      - name: Every module must have its record, with every mutant tried (tools/mutation_parts.py)
+        # mutmut's count passes over a module it has no record of, and would leave it out.
+        run: python tools/mutation_parts.py
+      - name: Count the mutants killed
+        run: python -m mutmut export-cicd-stats
       - name: Hold the result to the floor (it is in tools/mutation_floor.py)
         run: python tools/mutation_floor.py
 

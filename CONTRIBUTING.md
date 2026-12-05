@@ -64,9 +64,13 @@ python3 -m coverage report
 
 # mutation, which fails under 80% killed: it runs the tests in a copy, the
 # mutants/ folder (git ignores it), and never takes a file out of that copy, so
-# a file you have removed would still be tested there; the rm starts it afresh
+# a file you have removed would still be tested there; the rm starts it afresh.
+# GitHub runs it in four parts (below); here it is one run, which gives the same
+# records. mutation_parts.py sees that every module has its record before the
+# mutants killed are counted.
 rm -rf mutants
 python3 -m mutmut run
+python3 tools/mutation_parts.py
 python3 -m mutmut export-cicd-stats
 python3 tools/mutation_floor.py
 
@@ -228,7 +232,8 @@ on every push to `main` (`.github/workflows/checks.yml`):
 | `tests` | The tests pass on Python 3.10, 3.11, 3.12, 3.13, 3.14 and 3.15, with nothing installed |
 | `coverage` | Branch coverage is at or above the floor |
 | `package` | The built wheel, installed alone into a clean environment and tested away from the source, passes the tests, so it carries its data file |
-| `mutation` | The share of mutants killed is at or above the floor |
+| `mutation-part` | Four jobs side by side, each one part of the mutation run over a fixed set of modules; each keeps mutmut's records of its own modules for a day |
+| `mutation` | Every part succeeded, every module of the package has its record with every mutant tried, and the share of mutants killed in all of them together is at or above the floor |
 | `private-words` | The scan finds none of the private words in the files, in the history behind the change, or in the pull request's own words (below: what it reads and what it does not) |
 | `faults` | Every planted fault makes the test it names fail, and none of those tests was skipped |
 | `All checks` | Every job above succeeded; this is the one a merge waits for |
@@ -240,12 +245,15 @@ as well.
 
 ## When a check fails
 
-- **`tests`, `coverage`, `package` or `mutation`.** Run the same commands here
-  (above), fix the change, and push again. Each push starts a new run.
+- **`tests`, `coverage`, `package`, `mutation-part` or `mutation`.** Run the
+  same commands here (above), fix the change, and push again. Each push starts
+  a new run.
 - **A failure that is not about your change**, such as a tool that could not be
   downloaded or a job cut off by its time limit. Run the job again: "Re-run
   failed jobs" on the run's page, for anyone who may write to the repository.
-  Otherwise ask the maintainer.
+  Otherwise ask the maintainer. The `mutation-part` jobs' records are kept one
+  day; after that, a re-run of `mutation` finds none, and every part must be
+  run again: "Re-run all jobs", or a new push.
 - **`private-words` names the pull request's title, description or branch.**
   Take the word out: an edit for the title or the description (an edit starts
   a new run by itself), a new branch and a new pull request for a branch name.
