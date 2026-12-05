@@ -257,14 +257,15 @@ a terminal, or on GitHub to the run's log.
 
 `tools/mutation_parts.py` sees that a mutation run is whole before it is counted.
 
-- In: no arguments; the names of the Python files under `src/`, and for each the
-  record the mutation tool keeps of it in the `mutants` folder, read to 16 MB at
-  most. On GitHub those records come from the four `mutation-part` jobs.
+- In: no arguments; the names of the package's Python files, found under
+  `src/wrong_person/`, and for each the record the mutation tool keeps of it in
+  the `mutants` folder, read to 16 MB at most. On GitHub those records come from
+  the four `mutation-part` jobs.
 - Out: one line for each module whose record is missing or has a mutant that
-  was never tried, with the module's name, and the name of one such mutant in
-  Python's own form; otherwise one line with the counts. A name that is not
-  plain is printed in quotes on one line, with `##[` broken up. It writes no
-  file.
+  was never tried, with the module's name and, for an untried mutant, the name
+  of the first one; then a closing line that the run is not whole. Otherwise
+  one line with the counts. A name that is not plain, a module's or a mutant's,
+  is printed in quotes on one line, with `##[` broken up. It writes no file.
 
 ### The workflow, `.github/workflows/checks.yml`
 

@@ -49,7 +49,7 @@ the test instead.
 Three faults from those reviews are not here, because no single test can be
 named for them. CONTRIBUTING.md tells what became of each.
 
-MP01 to MP17 and MS01 to MS26 came with the mutation run in parts (#60) and
+MP01 to MP21 and MS01 to MS26 came with the mutation run in parts (#60) and
 carry the tag `u15`. The AI coding assistant planted them against its own
 change: MP in tools/mutation_parts.py and the page that names it, MS in the two
 jobs, the contributing page, and the helpers in tests/test_workflow.py that
@@ -1117,7 +1117,7 @@ FAULTS = [
     # ---- the mutation run in parts (#60, u15): tools/mutation_parts.py, the two jobs, and the tests that hold the split
     ("MP01 [u15] a module that no part sent back is passed over",
      "test_mutation_parts.Gaps.test_a_module_that_no_part_sent_back_is_refused_by_name",
-     [(MP, '        return f"no part sent back its record ({where} is missing)", 0', "        return None, 0")]),
+     [(MP, '        return (f"no part sent back its record ({where} is missing;', '        return None, 0\n        return (f"no part sent back its record ({where} is missing;')]),
     ("MP02 [u15] a mutant with no result is passed over",
      "test_mutation_parts.Gaps.test_a_mutant_with_no_result_is_refused_and_the_module_named",
      [(MP, "    if untried:\n", "    if False:\n")]),
@@ -1167,6 +1167,18 @@ FAULTS = [
     ("MP17 [u15] the page for the reviewers does not name the new tool",
      "test_review.ReviewPage.test_every_file_that_takes_data_in_or_out_is_named",
      [(RP, "`tools/mutation_parts.py` sees that a mutation run is whole before it is counted.", "A script sees that a mutation run is whole before it is counted.")]),
+    ("MP18 [u15] a record in UTF-16, or with a byte order mark, is read as if mutmut had written it",
+     "test_mutation_parts.Gaps.test_a_record_in_any_encoding_but_plain_utf8_is_refused",
+     [(MP, 'json.loads(data.decode("utf-8"))', "json.loads(data)")]),
+    ("MP19 [u15] a folder named like a module is taken for one, and its record asked for",
+     "test_mutation_parts.Gaps.test_a_folder_named_like_a_module_needs_no_record",
+     [(MP, ' if path.is_file())', ")")]),
+    ("MP20 [u15] the first untried mutant's name is printed in Python's own form, whatever it holds",
+     "test_mutation_parts.Gaps.test_a_mutant_name_that_is_not_plain_is_quoted_on_one_line_and_can_give_the_runner_no_command",
+     [(MP, "the first {shown(untried[0])}", "the first {untried[0]!r}")]),
+    ("MP21 [u15] a missing record does not say that records are kept one day, and what a re-run then needs",
+     "test_mutation_parts.Gaps.test_a_module_that_no_part_sent_back_is_refused_by_name",
+     [(MP, "a part's records are kept one day, so after that ", "")]),
     ("MS01 [u15] a part runs every module's mutants, not its own",
      "test_workflow.MutationParts.test_a_part_runs_mutmut_on_its_own_modules_and_no_others",
      [(WF, '          python -m mutmut run "${globs[@]}"\n', "          python -m mutmut run\n")]),

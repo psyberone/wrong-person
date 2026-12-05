@@ -251,7 +251,9 @@ as well.
 - **A failure that is not about your change**, such as a tool that could not be
   downloaded or a job cut off by its time limit. Run the job again: "Re-run
   failed jobs" on the run's page, for anyone who may write to the repository.
-  Otherwise ask the maintainer.
+  Otherwise ask the maintainer. The `mutation-part` jobs' records are kept one
+  day; after that, a re-run of `mutation` finds none, and every part must be
+  run again: "Re-run all jobs", or a new push.
 - **`private-words` names the pull request's title, description or branch.**
   Take the word out: an edit for the title or the description (an edit starts
   a new run by itself), a new branch and a new pull request for a branch name.

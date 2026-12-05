@@ -123,7 +123,7 @@ jobs:
         # run (3,434 mutants, 2026-12-04, in a container with 4 CPUs): clues
         # 24.6%, cli 23.2%, casefile 21.6%, wording 14.3%, builder 8.2%, engine
         # 8.1%; __init__ and __main__ have none. Parts: 24.6%, 23.2%, 29.7%, 22.5%.
-        # On GitHub one whole run (47366469818) took 12 minutes over its mutants,
+        # On GitHub one whole run (47362065838) took 12 minutes over its mutants,
         # so a part spends about 3 on its own, after mutmut's stats pass (7) and
         # a clean run of the tests that reach its modules (2 at most): about 13
         # minutes a part, against a limit of 30.
@@ -146,7 +146,7 @@ jobs:
       - name: Install the pinned development tools
         run: python -m pip install --group dev
       - name: Plant this part's mutants and run the tests against each
-        # mutmut names a mutant wrong_person.<module>.<function>__mutmut_<n>, and
+        # mutmut names a mutant wrong_person.<module>.x_<function>__mutmut_<n>, and
         # runs only the mutants whose names match the patterns it is given.
         env:
           MODULES: ${{ matrix.modules }}

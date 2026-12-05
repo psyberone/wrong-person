@@ -1,7 +1,7 @@
 """See that every module of the package was mutation tested, before the share of mutants killed is counted.
 
 On GitHub the mutation check runs in parts, each over a fixed set of modules, and each part sends back mutmut's
-record of its own modules only (mutants/<module>.meta). mutmut's summary passes over a module it has no record of,
+record of its own modules only (mutants/src/wrong_person/<module>.py.meta). mutmut's summary passes over a module it has no record of,
 so a module that no part ran would drop out of the count, and the share killed could still read high. This is run
 on the records put together, before the summary is made, and after a whole run as well:
 
@@ -40,7 +40,8 @@ def gap(meta, name, most=MOST_BYTES):
         with open(meta, "rb") as file:
             data = file.read(most + 1)
     except FileNotFoundError:
-        return f"no part sent back its record ({where} is missing)", 0
+        return (f"no part sent back its record ({where} is missing; a part's records are kept one day, so after that "
+                f"every part must be run again: Re-run all jobs, or a new push)"), 0
     except OSError as error:
         return f"its record {where} could not be read ({error.strerror or error})", 0
     if len(data) > most:
@@ -54,7 +55,7 @@ def gap(meta, name, most=MOST_BYTES):
         return f"its record {where} holds no results", 0
     untried = sorted(mutant for mutant, result in results.items() if type(result) is not int)    # True is an int to Python
     if untried:
-        return f"{len(untried)} of its {len(results)} mutants have no result, the first {untried[0]!r}", len(results)
+        return f"{len(untried)} of its {len(results)} mutants have no result, the first {shown(untried[0])}", len(results)
     return None, len(results)
 
 
