@@ -3,9 +3,12 @@
 Run from the repository root:  PYTHONPATH=src python3 -m unittest discover -s tests -v
 """
 import hashlib
+import itertools
 import json
 import os
+import string
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -303,7 +306,8 @@ class BuildBoard(unittest.TestCase):
             self.assertNotIn(setup.killer, people, seed)
         clash = {"Ann": [riddle("one")], "Anna": [riddle("two")], "Anne": [riddle("three")], "Bob": [riddle("four")]}
         self.refused("seed 1's draw found only 2 of the 3 people needed from the riddle table for US at easy who can share "
-                     "a board; another seed may build one", clash, 1, extras=1, names=pool, shape=(1, 1, 2, 4))
+                     "a board; the draw does not search, so another seed may build one, or none may", clash, 1, extras=1,
+                     names=pool, shape=(1, 1, 2, 4))
         # the draw does not search: where Ann is drawn before two others, she keeps Bob and Cal off and the draw falls short
         greedy = {"Ann": [riddle("one", keep_off=("Bob", "Cal"))], "Bob": [riddle("two")], "Cal": [riddle("three")],
                   "Dee": [riddle("four")]}
@@ -313,7 +317,8 @@ class BuildBoard(unittest.TestCase):
                 built.append(builder.build_board(greedy, seed, extras=1, names=pool, shape=(1, 1, 2, 4)))
             except ValueError as refused:
                 self.assertEqual(str(refused), f"seed {seed}'s draw found only 2 of the 3 people needed from the riddle table "
-                                               "for US at easy who can share a board; another seed may build one")
+                                               "for US at easy who can share a board; the draw does not search, so another "
+                                               "seed may build one, or none may")
                 short.append(seed)
         self.assertTrue(built and short, (len(built), short))
         for setup in built:
@@ -447,6 +452,20 @@ class BuildBoard(unittest.TestCase):
             others |= {name for name, chosen in setup.riddles[2:] if not chosen.arrested}
         self.assertEqual(len(victims), 6)       # every one of the six marked people is the victim on some seed
         self.assertEqual(len(others), 6)        # and is among the people the clues are about on some seed
+        # Gus's first riddle may name the victim but not the arrested person: when he is arrested, it is by his second.
+        # When he is drawn as the victim, no one is left who may be arrested, and the draw falls short
+        table["Gus"] = [riddle("two", arrested=False), riddle("three", victim=False)]
+        arrested, short = 0, 0
+        for seed in range(1, 41):
+            try:
+                setup = builder.build_board(table, seed)
+            except ValueError as refused:
+                self.assertTrue(str(refused).startswith(f"seed {seed}'s draw found only 1 of the 6 people"), seed)
+                short += 1
+                continue
+            self.assertEqual(setup.riddles[1], ("Gus", riddle("three", victim=False)), seed)
+            arrested += 1
+        self.assertTrue(arrested >= 20 and short, (arrested, short))
         # a table with no mark draws as it did before the mark: whoever comes first after the victim is arrested
         plain_table = {name: [riddle(f"the {name} one")] for name in ("Ann", "Bob", "Cal", "Dee", "Eve", "Fay", "Gus")}
         self.assertEqual({builder.build_board(plain_table, seed).decoy for seed in range(1, 31)},
@@ -454,26 +473,54 @@ class BuildBoard(unittest.TestCase):
 
     def test_a_table_with_no_riddle_that_may_name_the_arrested_person_is_refused(self):
         never = {name: [riddle(f"the {name} one", arrested=False)] for name in ("Ann", "Bob", "Cal", "Dee", "Eve", "Fay")}
-        self.refused("the riddle table has no riddle for US at easy that may name the arrested person", never, 1)
+        none = "the riddle table has no riddle for US at easy that may name the arrested person"
+        self.assertEqual(self.refused(none, never, 1), none)
         # a riddle that may name the arrested person, but for a place or a level not asked for, is no help
         never["Gus"] = [riddle("seven", places=("GB",)), riddle("eight", level="medium")]
-        self.refused("the riddle table has no riddle for US at easy that may name the arrested person", never, 1)
+        self.assertEqual(self.refused(none, never, 1), none)
         self.assertEqual(builder.build_board(never, 1, place="GB").decoy, "Gus")
         self.assertEqual(builder.build_board(never, 1, level="medium").decoy, "Gus")
         # one person alone may be arrested and is the only one who may be the victim: no seed can build
         never = {name: [riddle(f"the {name} one", victim=False, arrested=False)] for name in ("Ann", "Bob", "Cal", "Dee", "Eve")}
         never["Fay"] = [riddle("six")]
-        self.refused("the riddle table has no riddle for US at easy that may name the arrested person but those of 'Fay', "
-                     "who is the only one who may be the victim", never, 1)
+        only = none + " but those of 'Fay', who is the only one who may be the victim"
+        self.assertEqual(self.refused(only, never, 1), only)
         never["Gus"] = [riddle("seven", victim=False)]
         for seed in range(1, 6):
             setup = builder.build_board(never, seed)
             self.assertEqual((setup.victim, setup.decoy), ("Fay", "Gus"), seed)
-        # the one who may be arrested clashes with the only victim: the draw falls short, as a draw of clashing people does
+        # the one who may be arrested clashes with the only victim: the draw falls short, as a draw of clashing people
+        # does, and the words do not promise that another seed will build, as here none can
         clash = {name: [riddle(f"the {name} one", victim=False, arrested=False)] for name in ("Bob", "Cal", "Dee", "Eve")}
         clash.update({"Ann": [riddle("one", arrested=False)], "Anna": [riddle("two", victim=False)]})
-        self.refused("seed 1's draw found only 1 of the 6 people needed from the riddle table for US at easy who can share a "
-                     "board; another seed may build one", clash, 1)
+        for seed in range(1, 6):
+            short = (f"seed {seed}'s draw found only 1 of the 6 people needed from the riddle table for US at easy who can "
+                     "share a board; the draw does not search, so another seed may build one, or none may")
+            self.assertEqual(self.refused(short, clash, seed), short)
+
+    def test_the_people_passed_over_for_the_arrested_person_leave_the_draw(self):
+        # Zed alone may be the victim; Kay, Lee and Mo may be arrested but keep Zed off, so each one the draw reaches
+        # is passed over and leaves the draw, as before the list of those who may be arrested was kept from one draw
+        # to the next. Drawn again among the extras they would be passed over again, but the draw would move
+        table = {"Zed": [riddle("the one at the end")]}
+        table.update({name: [riddle(f"the {name} one", victim=False, keep_off=("Zed",))] for name in ("Kay", "Lee", "Mo")})
+        table.update({name: [riddle(f"the {name} one", victim=False)] for name in ("Ned", "Ola", "Pam", "Quy", "Ray", "Sue",
+                                                                                     "Tom")})
+        self.assertEqual([" ".join(name for name, _ in builder.build_board(table, seed).riddles[1:]) for seed in range(1, 9)],
+                         ["Ray Ola Quy Tom Pam", "Sue Quy Pam Ola Ray", "Quy Tom Sue Pam Ola", "Tom Ray Pam Sue Quy",
+                          "Ray Quy Tom Sue Ola", "Ola Pam Sue Ray Tom", "Quy Ola Ray Sue Tom", "Tom Quy Ola Pam Ray"])
+
+    def test_a_large_table_of_people_who_clash_with_the_victim_is_refused_quickly(self):
+        # Zed alone may be the victim, and each of 17000 others may be arrested but keeps Zed off the board: the draw
+        # passes over every one of them, once each, and the time it takes grows with the table, not with its square
+        names = ["A" + "".join(letters) for letters in itertools.product(string.ascii_lowercase, repeat=3)][:17000]
+        table = {"Zed": [riddle("the one at the end")]}
+        table.update({name: [riddle(f"number {at}", victim=False, keep_off=("Zed",))] for at, name in enumerate(names)})
+        start = time.perf_counter()
+        short = ("seed 1's draw found only 1 of the 6 people needed from the riddle table for US at easy who can share a "
+                 "board; the draw does not search, so another seed may build one, or none may")
+        self.assertEqual(self.refused(short, table, 1), short)
+        self.assertLess(time.perf_counter() - start, 5)
 
 
 # The riddles of the shipped table that may never name the victim (#56), written out here and not read from the table,

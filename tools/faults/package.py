@@ -254,8 +254,17 @@ their riddle, drawn among every riddle; a table with no one to arrest not
 refused, or a table refused that has someone; the extras held to the mark as
 well; the proof not checking the mark; and a saved case reading the mark
 wrongly, or written in the old format. Written again for this change: E444,
-whose line now reads the people still open to the draw, and E696, whose call
+whose line now reads the people still open to the draw (and since the review,
+the test of a table with no one to arrest), and E696, whose call
 now names each mark; E976, E978 and E979 name their tests by their new names.
+E1002 and on came with the review of that change (tag `u16r`): the arrested
+person's riddle let through when it may name the victim; the proof's check
+skipped in a case of two riddles; the list of people who may be arrested made
+again for each one passed over, so the draw slows with the square of the table;
+the people passed over left in the draw of the extras, or a draw of the extras
+that runs out not refused; and a refusal that says another seed may build. E988
+to E992 were written again for the draw of the arrested person, which now keeps
+its own list.
 """
 
 E, W, R, J, T = ("src/wrong_person/engine.py", "src/wrong_person/wording.py", "README.md",
@@ -1768,7 +1777,7 @@ FAULTS = [
      BB + "test_a_short_pool_or_table_is_refused",
      [(B, '    usable = [riddle for riddle in usable if riddle.victim]\n', '    pass\n')]),
     ("E444 [u10] a table that runs out of people who can share a board is not refused",
-     BB + "test_the_draw_skips_whoever_clashes",
+     BB + "test_a_table_with_no_riddle_that_may_name_the_arrested_person_is_refused",
      [(B, '        if not open_:\n', '        if False:\n')]),
     ("E445 [u10] a near-twin of someone drawn is drawn too",
      BB + "test_the_draw_skips_whoever_clashes",
@@ -3469,20 +3478,22 @@ FAULTS = [
           '        problems.append(f": arrested must be true or false, got {entry[\'arrested\']!r}")\n')]),
     ("E988 [u16] the arrested person is drawn among every riddle, marked or not",
      BB + "test_the_arrested_person_is_drawn_among_riddles_that_may_name_them",
-     [(B, "if not arresting or any(riddle.arrested for riddle in usable)]", "if True]")]),
+     [(B, '    open_ = [at for at, (_, usable) in enumerate(people) if any(riddle.arrested for riddle in usable)]\n', "    open_ = list(range(len(people)))\n")]),
     ("E989 [u16] the arrested person's riddle is drawn among all of their riddles, marked or not",
      BB + "test_the_arrested_person_is_drawn_among_riddles_that_may_name_them",
-     [(B, "            usable = [riddle for riddle in usable if riddle.arrested]\n", "            pass\n")]),
+     [(B, '        usable = [riddle for riddle in usable if riddle.arrested]\n', "        pass\n")]),
     ("E990 [u16] on the shipped table, the arrested person's riddle is drawn among all of their riddles",
      "test_builder.ShippedMarks.test_no_drawn_board_arrests_a_marked_riddle",
-     [(B, "            usable = [riddle for riddle in usable if riddle.arrested]\n", "            pass\n")]),
+     [(B, '        usable = [riddle for riddle in usable if riddle.arrested]\n', "        pass\n")]),
     ("E991 [u16] on the shipped table, the arrested person is drawn among every riddle",
      "test_builder.ShippedMarks.test_no_made_case_names_a_marked_riddle_as_the_victim_or_the_arrested_person",
-     [(B, "if not arresting or any(riddle.arrested for riddle in usable)]", "if True]"),
-      (B, "            usable = [riddle for riddle in usable if riddle.arrested]\n", "            pass\n")]),
+     [(B, '    open_ = [at for at, (_, usable) in enumerate(people) if any(riddle.arrested for riddle in usable)]\n', "    open_ = list(range(len(people)))\n"),
+      (B, '        usable = [riddle for riddle in usable if riddle.arrested]\n', "        pass\n")]),
     ("E992 [u16] the extras are held to the arrested mark as well",
      BB + "test_the_arrested_person_is_drawn_among_riddles_that_may_name_them",
-     [(B, "        arresting = len(drawn) == 1 ", "        arresting = True ")]),
+     [(B, "    people = [person for at, person in enumerate(people) if at not in passed]\n",
+          "    people = [(name, [riddle for riddle in usable if riddle.arrested]) for at, (name, usable) in enumerate(people)\n"
+          "              if at not in passed and any(riddle.arrested for riddle in usable)]\n")]),
     ("E993 [u16] a table with no riddle that may name the arrested person is not refused before the draw",
      BB + "test_a_table_with_no_riddle_that_may_name_the_arrested_person_is_refused",
      [(B, "    if not arrestable:\n", "    if False:\n")]),
@@ -3510,4 +3521,27 @@ FAULTS = [
     ("E1001 [u16] a case is still saved in format 1, and format 1 is read",
      ST + "test_the_text_is_laid_out_the_same_every_time",
      [(CF, "FORMAT = 2 ", "FORMAT = 1 ")]),
+    ("E1002 [u16r] the arrested person's riddle may be one marked never the arrested person, if it may name the victim",
+     BB + "test_the_arrested_person_is_drawn_among_riddles_that_may_name_them",
+     [(B, "if riddle.arrested]\n", "if riddle.arrested or riddle.victim]\n")]),
+    ("E1003 [u16r] prove checks the arrested person's mark only in a case of more than two riddles",
+     CP + "test_what_the_board_builder_keeps_to_about_riddles_is_checked_again",
+     [(C, "    if given[board.upper[decoy]].arrested is not True:\n",
+          "    if given[board.upper[decoy]].arrested is not True and len(case.riddles) > 2:\n")]),
+    ("E1004 [u16r] the list of people who may be arrested is made again for each person passed over",
+     BB + "test_a_large_table_of_people_who_clash_with_the_victim_is_refused_quickly",
+     [(B, "        passed.add(at)\n",
+          "        passed.add(at)\n"
+          "        open_ = [at for at in open_ if any(riddle.arrested for riddle in people[at][1])]\n")]),
+    ("E1005 [u16r] the people passed over for the arrested person, and the arrested person, stay in the draw of the extras",
+     BB + "test_the_people_passed_over_for_the_arrested_person_leave_the_draw",
+     [(B, "    people = [person for at, person in enumerate(people) if at not in passed]\n",
+          "    people = [person for at, person in enumerate(people)]\n")]),
+    ("E1006 [u16r] a draw of the extras that runs out of people is not refused",
+     BB + "test_the_draw_skips_whoever_clashes",
+     [(B, "        if not people:\n", "        if False:\n")]),
+    ("E1007 [u16r] a draw that falls short says another seed may build, as if one always could",
+     BB + "test_a_table_with_no_riddle_that_may_name_the_arrested_person_is_refused",
+     [(B, "the draw does not search, so another \"\n                          \"seed may build one, or none may\"",
+          "another seed may build one\"")]),
 ]

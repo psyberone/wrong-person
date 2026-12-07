@@ -428,6 +428,11 @@ class Proof(unittest.TestCase):
         for arrested in (wording.Riddle(MICHAEL.text, arrested=False), wording.Riddle(MICHAEL.text, arrested=1)):
             self.refused(changed(riddles=(("Amber", AMBER), ("Michael", arrested), ("Holly", HOLLY))),
                          "the arrested person's riddle, for 'Michael', is not marked as one that may name the arrested person")
+        # and so in a case of two riddles, the victim's and the arrested person's
+        two = clues.make_case(TINY_TABLE, 3, **TINY)
+        (victim, theirs), (decoy, chosen) = two.riddles
+        self.refused(dataclasses.replace(two, riddles=((victim, theirs), (decoy, dataclasses.replace(chosen, arrested=False)))),
+                     f"the arrested person's riddle, for {decoy!r}, is not marked as one that may name the arrested person")
         # the victim's riddle is checked first
         self.refused(changed(riddles=(("Amber", unmarked), ("Michael", wording.Riddle(MICHAEL.text, arrested=False)),
                                       ("Holly", HOLLY))),
@@ -702,7 +707,8 @@ class MakeCase(unittest.TestCase):
                 if len(calls) not in shorts:
                     return setup
                 raise ValueError(f"seed {seed}'s draw found only {len(calls) % 6} of the 6 people needed from the riddle "
-                                 "table for US at easy who can share a board; another seed may build one")
+                                 "table for US at easy who can share a board; the draw does not search, so another seed may "
+                                 "build one, or none may")
             return stand_in
         nothing = mock.patch.object(clues, "_walk", lambda *args, **options: None)
         for shorts, words in (((), "seed 2: no case was found on 30 boards with 200 walks on each"),
@@ -939,7 +945,8 @@ class Spied(unittest.TestCase):
                 if len(calls) not in shorts:
                     return small
                 raise ValueError(f"seed {seed}'s draw found only {len(calls) % 6} of the 6 people needed from the riddle "
-                                 "table for US at easy who can share a board; another seed may build one")
+                                 "table for US at easy who can share a board; the draw does not search, so another seed may "
+                                 "build one, or none may")
             return stand_in
         nothing = mock.patch.object(clues, "_walk", lambda *args, **options: None)
         no_rules = mock.patch.object(clues, "candidates", lambda *args: ())      # nothing to walk on, quickly
