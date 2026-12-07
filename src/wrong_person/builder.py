@@ -156,9 +156,11 @@ def build_board(table, seed, *, shape=CHAPTER_SHAPE, place="US", level="easy",
     gives way to it. Every name is taken with its accents off. `seed` is a whole number,
     0 or more.
 
-    The victim is drawn among people with a riddle that may name a victim, then the
-    arrested person and the extras; a person who is a near-twin of, or kept off by,
-    anyone drawn, or whose riddle keeps off anyone drawn, is passed over. The draw does
+    The victim is drawn among people with a riddle that may name a victim, and their
+    riddle among those riddles; then the arrested person likewise, among people with a
+    riddle that may name the arrested person; then the extras, among everyone left and
+    all their riddles. A person who is a near-twin of, or kept off by, anyone drawn, or
+    whose riddle keeps off anyone drawn, is passed over. The draw does
     not search: a seed whose draw falls short is refused, and another seed may build. The rest of
     the board is filled from the pool, less every name used, excluded, kept off by a
     drawn riddle, or a near-twin of a person named by riddle; then all are shuffled.
@@ -241,16 +243,27 @@ def build_board(table, seed, *, shape=CHAPTER_SHAPE, place="US", level="easy",
     victims = [at for at, (_, usable) in enumerate(people) if any(riddle.victim for riddle in usable)]
     if not victims:
         raise ValueError(f"the riddle table has no riddle for {place} at {level} that may name a victim")
+    arrestable = [at for at, (_, usable) in enumerate(people) if any(riddle.arrested for riddle in usable)]
+    if not arrestable:
+        raise ValueError(f"the riddle table has no riddle for {place} at {level} that may name the arrested person")
+    if arrestable == victims and len(victims) == 1:        # whoever is drawn as the victim leaves no one to arrest
+        only = people[victims[0]][0]
+        raise ValueError(f"the riddle table has no riddle for {place} at {level} that may name the arrested person but "
+                         f"those of {only!r}, who is the only one who may be the victim")
 
     rng = random.Random(seed)
     name, usable = people.pop(victims[_below(rng, len(victims))])
     usable = [riddle for riddle in usable if riddle.victim]
     drawn = [(name, usable[_below(rng, len(usable))])]
     while len(drawn) < riddled:
-        if not people:
+        arresting = len(drawn) == 1         # the first drawn after the victim is the arrested person
+        open_ = [at for at, (_, usable) in enumerate(people) if not arresting or any(riddle.arrested for riddle in usable)]
+        if not open_:
             raise ValueError(f"seed {seed}'s draw found only {len(drawn)} of the {riddled} people needed from the riddle "
                              f"table for {place} at {level} who can share a board; another seed may build one")
-        name, usable = people.pop(_below(rng, len(people)))
+        name, usable = people.pop(open_[_below(rng, len(open_))])
+        if arresting:
+            usable = [riddle for riddle in usable if riddle.arrested]
         riddle = usable[_below(rng, len(usable))]
         if not any(near_twins(name, other) or _plain(name) in map(_plain, chosen.keep_off)
                    or _plain(other) in map(_plain, riddle.keep_off) for other, chosen in drawn):

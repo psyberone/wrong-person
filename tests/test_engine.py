@@ -1266,12 +1266,12 @@ class RiddleRecords(unittest.TestCase):
         self.assertEqual(wording.GROUPS, {"GB": ("GB-ENG", "GB-SCT", "GB-WLS", "GB-NIR"),
                                           "GB-GBN": ("GB-ENG", "GB-SCT", "GB-WLS")})
         self.assertEqual(wording.LEVELS, ("easy", "medium", "hard"))
-        self.assertEqual(wording.FIELDS, ("riddle", "places", "victim", "level", "keep_off", "who"))
+        self.assertEqual(wording.FIELDS, ("riddle", "places", "victim", "arrested", "level", "keep_off", "who"))
 
     def test_a_record_has_the_designs_defaults(self):
-        self.assertEqual(wording.Riddle("x"), wording.Riddle("x", None, True, "easy", (), None))
+        self.assertEqual(wording.Riddle("x"), wording.Riddle("x", None, True, True, "easy", (), None))
         self.assertEqual([field.name for field in dataclasses.fields(wording.Riddle)],
-                         ["text", "places", "victim", "level", "keep_off", "who"])
+                         ["text", "places", "victim", "arrested", "level", "keep_off", "who"])
 
     def test_a_record_cannot_be_changed(self):
         riddle = wording.Riddle("the cat who chases Jerry")
@@ -1341,6 +1341,14 @@ class RiddleRecords(unittest.TestCase):
         for value in (True, False):
             self.assertEqual(self.check_one("Tom", {"riddle": self.CAT, "victim": value}), [], value)
 
+    def test_an_arrested_mark_is_true_or_false_only(self):
+        for value in (0, 1, "no", "false", None, 0.0, [False]):
+            self.assertEqual(self.check_one("Tom", {"riddle": self.CAT, "arrested": value}),
+                             [f"Tom: {self.CAT!r}: arrested must be true or false, got {value!r}"], repr(value))
+        for value in (True, False):
+            self.assertEqual(self.check_one("Tom", {"riddle": self.CAT, "arrested": value}), [], value)
+            self.assertEqual(self.check_one("Tom", {"riddle": self.CAT, "victim": value, "arrested": value}), [], value)
+
     def test_a_level_is_one_of_three_words(self):
         for value in ("Easy", "medium ", "HARD", "", 3, None, ["easy"]):
             self.assertEqual(self.check_one("Tom", {"riddle": self.CAT, "level": value}),
@@ -1389,8 +1397,9 @@ class RiddleRecords(unittest.TestCase):
             self.assertEqual(self.check_one("Tom", {"riddle": text, "level": "hard"}), [f"Tom: {text!r} {problem}"], ascii(text))
         # the fields come first, in their order, then the checks of the text
         text = "Tom the cat."
-        self.assertEqual(self.check_one("Tom", {"who": 5, "level": "x", "riddle": text, "victim": 0}),
+        self.assertEqual(self.check_one("Tom", {"who": 5, "level": "x", "arrested": "no", "riddle": text, "victim": 0}),
                          [f"Tom: {text!r}: victim must be true or false, got 0",
+                          f"Tom: {text!r}: arrested must be true or false, got 'no'",
                           f"Tom: {text!r}: level must be easy, medium or hard, got 'x'",
                           f"Tom: {text!r}: who must be text, got 5",
                           f"Tom: {text!r} should have no outer spaces or full stop",
@@ -1502,21 +1511,26 @@ class RiddleRecords(unittest.TestCase):
             return wording.load_riddles(path)
 
     def test_a_plain_line_is_a_riddle_with_every_default(self):
-        self.assertEqual(self.load({"Tom": ["the cat"]}), {"Tom": [wording.Riddle("the cat", None, True, "easy", (), None)]})
+        self.assertEqual(self.load({"Tom": ["the cat"]}), {"Tom": [wording.Riddle("the cat", None, True, True, "easy", (), None)]})
         self.assertEqual(self.load({"Tom": [{"riddle": "the cat"}]}),
-                         {"Tom": [wording.Riddle("the cat", None, True, "easy", (), None)]})
+                         {"Tom": [wording.Riddle("the cat", None, True, True, "easy", (), None)]})
 
     def test_an_object_is_read_with_every_mark(self):
         who = "the father in the cartoon"
-        whole = {"riddle": self.DOH, "places": ["US", "GB"], "victim": False, "level": "medium",
+        whole = {"riddle": self.DOH, "places": ["US", "GB"], "victim": False, "arrested": False, "level": "medium",
                  "keep_off": ["Marge"], "who": who}
         self.assertEqual(self.load({"Homer": [whole]})["Homer"],
-                         [wording.Riddle(self.DOH, ("US", "GB"), False, "medium", ("Marge",), who)])
+                         [wording.Riddle(self.DOH, ("US", "GB"), False, False, "medium", ("Marge",), who)])
+        # each mark is read on its own: one may be false while the other is left out, or true
+        self.assertEqual(self.load({"Homer": [{"riddle": self.DOH, "arrested": False}]})["Homer"],
+                         [wording.Riddle(self.DOH, None, True, False, "easy", (), None)])
+        self.assertEqual(self.load({"Homer": [{"riddle": self.DOH, "victim": False, "arrested": True}]})["Homer"],
+                         [wording.Riddle(self.DOH, None, False, True, "easy", (), None)])
         # the codes as written, in their order, a group and a place in it both kept
         self.assertEqual(self.load({"Homer": [{"riddle": self.DOH, "places": ["GB-SCT", "GB"], "level": "hard"}]})["Homer"],
-                         [wording.Riddle(self.DOH, ("GB-SCT", "GB"), True, "hard", (), None)])
+                         [wording.Riddle(self.DOH, ("GB-SCT", "GB"), True, True, "hard", (), None)])
         self.assertEqual(self.load({"Homer": [{"riddle": self.DOH, "victim": True, "who": ""}]})["Homer"],
-                         [wording.Riddle(self.DOH, None, True, "easy", (), "")])
+                         [wording.Riddle(self.DOH, None, True, True, "easy", (), "")])
 
     def test_a_printed_table_name_is_kept_off_by_itself(self):
         table = self.load({"Homer": ["Bart Simpson's father", {"riddle": "the man Bart calls Dad", "level": "hard"}],
@@ -1630,12 +1644,15 @@ class RiddleRecords(unittest.TestCase):
         table = wording.load_riddles()
         kept = sorted((name, riddle.keep_off) for name, riddles in table.items() for riddle in riddles if riddle.keep_off)
         self.assertEqual(kept, [(owner, (name,)) for owner, name in printed])
-        # no riddle in the table carries a mark but the victim one: each is its text with the defaults, and what it
-        # prints, and 38 may never name the victim (#56; tests/test_builder.py pins which)
+        # no riddle in the table carries a mark but the victim and arrested ones: each is its text with the defaults, and
+        # what it prints; 38 may never name the victim (#56) and 2 never the arrested person (#63; tests/test_builder.py
+        # pins which)
         for name, riddles in table.items():
             for riddle in riddles:
-                self.assertEqual(riddle, wording.Riddle(riddle.text, None, riddle.victim, "easy", riddle.keep_off, None), name)
+                self.assertEqual(riddle, wording.Riddle(riddle.text, None, riddle.victim, riddle.arrested, "easy",
+                                                        riddle.keep_off, None), name)
         self.assertEqual(sum(not riddle.victim for riddles in table.values() for riddle in riddles), 38)
+        self.assertEqual(sum(not riddle.arrested for riddles in table.values() for riddle in riddles), 2)
 
     # ---- which riddles count for a place
     CODES = ("US", "GB-ENG", "GB-SCT", "GB-WLS", "GB-NIR", "GB", "GB-GBN")
@@ -1828,10 +1845,11 @@ WAYS_IN = [
          ("killer", None), ("killer_initial", None)), (("riddles", "0" * 64), ("names", "0" * 64))),
         "none of these", "saved must be a casefile.Saved", "type")]),
     ("load", casefile.load, [(json.dumps({
-        "format": 1, "shape": list(SHAPE), "names": NAMES, "rules": [["line", "is", "Holly", False], ["name", "ends", "SLAY", True],
+        "format": 2, "shape": list(SHAPE), "names": NAMES, "rules": [["line", "is", "Holly", False], ["name", "ends", "SLAY", True],
                                                                      ["next_to", "ends", "NIGHT", False], ["name", "is", "Michael", False]],
         "killer": "Maxwell", "victim": "Amber", "decoy": "Michael",
-        "riddles": [[name, {"text": text, "places": None, "victim": True, "level": "easy", "keep_off": [], "who": None}]
+        "riddles": [[name, {"text": text, "places": None, "victim": True, "arrested": True, "level": "easy", "keep_off": [],
+                              "who": None}]
                     for name, text in (("Amber", "the light between red and green"), ("Michael", RIDDLE),
                                        ("Holly", "the plant that decks the halls"))],
         "seed": 0, "made_with": {"clues": 3, "riddles": [1, 1], "shape": list(SHAPE), "place": "US", "level": "easy", "include": [],

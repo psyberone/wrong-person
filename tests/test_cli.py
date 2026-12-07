@@ -24,8 +24,10 @@ import per_mutant
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = Path(wrong_person.__file__).resolve().parent
-# The SHA-256 of `wrong-person case 1` with the shipped files: the same bytes on every Python (#10). It moved for #56
-SEED_1 = "1ee346c798f1bc059c72d9af46be6571e14e4e0a495702bb8d90092a056ce5a0"
+# The SHA-256 of `wrong-person case 1` with the shipped files: the same bytes on every Python (#10). It moved for #56,
+# and for #63, though case 1 itself did not change: the text is format 2, each riddle holds its arrested mark, and the
+# riddle table it names by its SHA-256 holds the two new marks
+SEED_1 = "98f1cea375e2bb6b6f14bb3f8116c2b2f6baa1de3e9b59dde5d7a3025c7c90ee"
 # The options make_case takes when it is given none, as made_with holds them
 DEFAULTS = (("clues", 5), ("riddles", (1, 2)), ("shape", (2, 2, 12, 4)), ("place", "US"), ("level", "easy"),
             ("include", ()), ("exclude", ()), ("killer", None), ("killer_initial", None))

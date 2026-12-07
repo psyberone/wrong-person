@@ -431,6 +431,50 @@ class BuildBoard(unittest.TestCase):
         for seed in range(1, 11):          # and the victim's riddle is the one that may name a victim
             self.assertEqual(builder.build_board(no_victim, seed).riddles[0], ("Gus", riddle("three")), seed)
 
+    def test_the_arrested_person_is_drawn_among_riddles_that_may_name_them(self):
+        # Gus alone may be arrested, and only by his second riddle; he may not be the victim, so he is the arrested
+        # person on every seed. Everyone else is marked never the arrested person, and is still drawn: as the victim,
+        # and among the people the clues are about
+        table = {name: [riddle(f"the {name} one", arrested=False)] for name in ("Ann", "Bob", "Cal", "Dee", "Eve", "Fay")}
+        table["Gus"] = [riddle("two", victim=False, arrested=False), riddle("three", victim=False)]
+        victims, others = set(), set()
+        for seed in range(1, 21):
+            setup = builder.build_board(table, seed)
+            self.assertEqual(setup.riddles[1], ("Gus", riddle("three", victim=False)), seed)
+            self.assertEqual(setup.decoy, "Gus", seed)
+            self.assertFalse(setup.riddles[0][1].arrested, seed)
+            victims.add(setup.victim)
+            others |= {name for name, chosen in setup.riddles[2:] if not chosen.arrested}
+        self.assertEqual(len(victims), 6)       # every one of the six marked people is the victim on some seed
+        self.assertEqual(len(others), 6)        # and is among the people the clues are about on some seed
+        # a table with no mark draws as it did before the mark: whoever comes first after the victim is arrested
+        plain_table = {name: [riddle(f"the {name} one")] for name in ("Ann", "Bob", "Cal", "Dee", "Eve", "Fay", "Gus")}
+        self.assertEqual({builder.build_board(plain_table, seed).decoy for seed in range(1, 31)},
+                         {"Ann", "Bob", "Cal", "Dee", "Eve", "Fay", "Gus"})
+
+    def test_a_table_with_no_riddle_that_may_name_the_arrested_person_is_refused(self):
+        never = {name: [riddle(f"the {name} one", arrested=False)] for name in ("Ann", "Bob", "Cal", "Dee", "Eve", "Fay")}
+        self.refused("the riddle table has no riddle for US at easy that may name the arrested person", never, 1)
+        # a riddle that may name the arrested person, but for a place or a level not asked for, is no help
+        never["Gus"] = [riddle("seven", places=("GB",)), riddle("eight", level="medium")]
+        self.refused("the riddle table has no riddle for US at easy that may name the arrested person", never, 1)
+        self.assertEqual(builder.build_board(never, 1, place="GB").decoy, "Gus")
+        self.assertEqual(builder.build_board(never, 1, level="medium").decoy, "Gus")
+        # one person alone may be arrested and is the only one who may be the victim: no seed can build
+        never = {name: [riddle(f"the {name} one", victim=False, arrested=False)] for name in ("Ann", "Bob", "Cal", "Dee", "Eve")}
+        never["Fay"] = [riddle("six")]
+        self.refused("the riddle table has no riddle for US at easy that may name the arrested person but those of 'Fay', "
+                     "who is the only one who may be the victim", never, 1)
+        never["Gus"] = [riddle("seven", victim=False)]
+        for seed in range(1, 6):
+            setup = builder.build_board(never, seed)
+            self.assertEqual((setup.victim, setup.decoy), ("Fay", "Gus"), seed)
+        # the one who may be arrested clashes with the only victim: the draw falls short, as a draw of clashing people does
+        clash = {name: [riddle(f"the {name} one", victim=False, arrested=False)] for name in ("Bob", "Cal", "Dee", "Eve")}
+        clash.update({"Ann": [riddle("one", arrested=False)], "Anna": [riddle("two", victim=False)]})
+        self.refused("seed 1's draw found only 1 of the 6 people needed from the riddle table for US at easy who can share a "
+                     "board; another seed may build one", clash, 1)
+
 
 # The riddles of the shipped table that may never name the victim (#56), written out here and not read from the table,
 # so a mark lost or added there fails a test
@@ -476,6 +520,19 @@ NEVER_THE_VICTIM = frozenset({
 })
 
 
+# The riddles of the shipped table that may never name the person the police arrest (#63), as the owner ruled: written
+# out here for the same reason
+NEVER_ARRESTED = frozenset({
+    ("Rosa", "the woman who refused to give up her bus seat in Montgomery"),
+    ("Michael", "the singer of Thriller"),
+})
+
+
+def never_arrested(table):
+    """The (name, text) pairs of the riddles in `table` that may not name the arrested person."""
+    return {(name, chosen.text) for name, riddles in table.items() for chosen in riddles if not chosen.arrested}
+
+
 def never_the_victim(table):
     """The (name, text) pairs of the riddles in `table` that may not name the victim."""
     return {(name, chosen.text) for name, riddles in table.items() for chosen in riddles if not chosen.victim}
@@ -487,11 +544,12 @@ def saying_killer(table):
 
 
 class ShippedMarks(unittest.TestCase):
-    """The shipped table's marks (#56): the riddles that may never name the victim, and no riddle that says "killer".
+    """The shipped table's marks: the riddles that may never name the victim (#56) or the arrested person (#63), and no
+    riddle that says "killer".
 
-    That a riddle marked so is never drawn as the victim's, and that a table with no other riddle is refused, is held
-    on tables made by hand by test_a_short_pool_or_table_is_refused above, and on the shipped table by the band of
-    made cases below."""
+    That a riddle marked so is never drawn as the victim's or the arrested person's, and that a table with no other
+    riddle is refused, is held on tables made by hand by test_a_short_pool_or_table_is_refused and the two tests of the
+    arrested person above, and on the shipped table by the band of made cases below."""
 
     def test_the_riddles_marked_never_the_victim_are_the_listed_ones(self):
         self.assertEqual(len(NEVER_THE_VICTIM), 38)
@@ -500,16 +558,25 @@ class ShippedMarks(unittest.TestCase):
         self.assertEqual(len(everyone), 80)
         self.assertEqual(len(everyone - NEVER_THE_VICTIM), 42)
 
-    def test_a_marked_riddle_holds_its_text_and_the_mark_and_nothing_more(self):
+    def test_the_riddles_marked_never_arrested_are_the_listed_ones(self):
+        self.assertEqual(len(NEVER_ARRESTED), 2)
+        self.assertEqual(never_arrested(shipped_table()), NEVER_ARRESTED)
+        # one of the two may never name the victim either, and the other may
+        self.assertEqual(NEVER_ARRESTED & NEVER_THE_VICTIM, {("Michael", "the singer of Thriller")})
+
+    def test_a_marked_riddle_holds_its_text_and_its_marks_and_nothing_more(self):
         written = json.loads((Path(builder.__file__).parent / "riddles.json").read_text(encoding="utf-8"))
         for name, riddles in written.items():
             for entry in riddles if not name.startswith("_") else ():
                 if isinstance(entry, dict):
-                    self.assertEqual(entry, {"riddle": entry["riddle"], "victim": False}, name)
-                    self.assertIn((name, entry["riddle"]), NEVER_THE_VICTIM)
+                    pair = (name, entry["riddle"])
+                    marks = [("victim", False)] * (pair in NEVER_THE_VICTIM) + [("arrested", False)] * (pair in NEVER_ARRESTED)
+                    self.assertTrue(marks, name)
+                    # the marks in the order a riddle's fields are listed (wording.FIELDS)
+                    self.assertEqual(list(entry.items()), [("riddle", entry["riddle"])] + marks, name)
                 else:
                     self.assertIsInstance(entry, str, name)
-                    self.assertNotIn((name, entry), NEVER_THE_VICTIM)
+                    self.assertNotIn((name, entry), NEVER_THE_VICTIM | NEVER_ARRESTED)
 
     def test_a_mark_is_found_on_any_riddle_and_only_there(self):
         table = {"Ann": [riddle("one"), riddle("two", victim=False)], "Bob": [riddle("three", victim=True)],
@@ -518,12 +585,18 @@ class ShippedMarks(unittest.TestCase):
         self.assertEqual(never_the_victim({"Ann": [riddle("one")]}), set())
         # a riddle dropped from the list, or one more marked, is told apart from the shipped marks
         self.assertNotEqual(NEVER_THE_VICTIM - {("Dolly", "the singer of Jolene")}, never_the_victim(shipped_table()))
+        table = {"Ann": [riddle("one"), riddle("two", arrested=False)], "Bob": [riddle("three", arrested=True, victim=False)],
+                 "Cal": [riddle("four", arrested=False, victim=False)]}
+        self.assertEqual(never_arrested(table), {("Ann", "two"), ("Cal", "four")})
+        self.assertEqual(never_arrested({"Ann": [riddle("one", victim=False)]}), set())
 
-    def test_no_made_case_names_a_marked_riddle_as_the_victim(self):
+    def test_no_made_case_names_a_marked_riddle_as_the_victim_or_the_arrested_person(self):
         # a band of seeds on a board of 48. Under mutmut, where every mutant of the package reaches this test, three of
-        # them, found in 4 walks in all: 26 is the one of the band whose victim also has a riddle marked never the victim
-        mixed = []
-        for seed in (2, 4, 26) if "MUTANT_UNDER_TEST" in os.environ else range(40):
+        # them, found in 3 walks in all: 26 is the one of the band whose victim also has a riddle marked never the victim,
+        # and 8 one whose victim has a riddle marked never the arrested person (#63 took seeds 2 and 4 out of the cut:
+        # 4 now takes 6 walks, where it took 1)
+        mixed, marked = [], []
+        for seed in (3, 8, 26) if "MUTANT_UNDER_TEST" in os.environ else range(40):
             case = clues.make_case(shipped_table(), seed, shape=(1, 2, 6, 4))
             name, chosen = case.riddles[0]
             self.assertEqual(name, case.victim, seed)
@@ -531,8 +604,37 @@ class ShippedMarks(unittest.TestCase):
             self.assertTrue(chosen.victim, seed)
             if not all(riddle.victim for riddle in shipped_table()[name]):
                 mixed.append(seed)
-        # one victim at least has a riddle marked never the victim as well, so the draw of the victim's riddle is held too
+            if not chosen.arrested:
+                marked.append(seed)
+            name, chosen = case.riddles[1]
+            self.assertEqual(name, case.decoy, seed)
+            self.assertNotIn((name, chosen.text), NEVER_ARRESTED, seed)
+            self.assertTrue(chosen.arrested, seed)
+        # one victim at least has a riddle marked never the victim as well, so the draw of the victim's riddle is held too;
+        # and a riddle marked never the arrested person is still drawn as the victim's
         self.assertTrue(mixed)
+        self.assertTrue(marked)
+
+    def test_no_drawn_board_arrests_a_marked_riddle(self):
+        # build_board alone, quick, over a band of seeds on a chapter's board. Under mutmut three of them: 12 arrests
+        # the one person with a riddle of each mark, by the riddle that may name the arrested person; 140 draws a riddle
+        # marked never the arrested person as the victim's; 2 draws one among the people the clues may be about
+        mixed, victims, others = [], [], []
+        for seed in (2, 12, 140) if "MUTANT_UNDER_TEST" in os.environ else range(150):
+            setup = builder.build_board(shipped_table(), seed)
+            name, chosen = setup.riddles[1]
+            self.assertEqual(name, setup.decoy, seed)
+            self.assertNotIn((name, chosen.text), NEVER_ARRESTED, seed)
+            self.assertTrue(chosen.arrested, seed)
+            if not all(riddle.arrested for riddle in shipped_table()[name]):
+                mixed.append(seed)
+            if not setup.riddles[0][1].arrested:
+                victims.append(seed)
+            if any(not chosen.arrested for _, chosen in setup.riddles[2:]):
+                others.append(seed)
+        self.assertIn(12, mixed)
+        self.assertIn(140, victims)
+        self.assertIn(2, others)
 
     def test_no_shipped_riddle_says_killer(self):
         self.assertEqual(saying_killer(shipped_table()), set())

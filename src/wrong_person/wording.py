@@ -46,7 +46,7 @@ PLACES = frozenset({"US", "GB-ENG", "GB-SCT", "GB-WLS", "GB-NIR"})
 GROUPS = {"GB": ("GB-ENG", "GB-SCT", "GB-WLS", "GB-NIR"),     # the United Kingdom
           "GB-GBN": ("GB-ENG", "GB-SCT", "GB-WLS")}           # Great Britain
 LEVELS = ("easy", "medium", "hard")
-FIELDS = ("riddle", "places", "victim", "level", "keep_off", "who")     # what a riddle written as an object may hold
+FIELDS = ("riddle", "places", "victim", "arrested", "level", "keep_off", "who")     # what a riddle written as an object may hold
 _NAME_RULE = ("must be one word of at most 9 letters, A to Z with or without accents, "
               "starting with a capital and not all capitals")
 
@@ -57,13 +57,15 @@ class Riddle:
 
     `text` is what is printed. `places` holds the codes the table gave, as written, or
     None when the riddle counts everywhere. `victim` says whether the riddle may name the
-    victim. `level` is "easy", "medium" or "hard". `keep_off` holds the first names that
+    victim, and `arrested` whether it may name the person the police arrest. `level` is
+    "easy", "medium" or "hard". `keep_off` holds the first names that
     must not be on a board where the riddle is used. `who` is a note for people on who
     the riddle means, or None. A record cannot be changed once made.
     """
     text: str
     places: tuple[str, ...] | None = None
     victim: bool = True
+    arrested: bool = True
     level: str = "easy"
     keep_off: tuple[str, ...] = ()
     who: str | None = None
@@ -202,7 +204,8 @@ def load_riddles(path=None):
 
     Each riddle comes back as a record, a plain line as if it were an object with
     only its text. A field left out gets the record's default: every place, may be
-    the victim, easy, no names written to keep off, and no note on who it means.
+    the victim, may be the arrested person, easy, no names written to keep off, and
+    no note on who it means.
     The record's `keep_off` holds the names written for the riddle, as written, then
     each name from the table that the riddle prints, as the table spells it, in the
     order the riddle prints them, leaving out one already there in plain letters. A
@@ -277,7 +280,7 @@ def _record(entry, names):
     line or an object. `names` maps each of the table's names, in plain letters and
     small letters, to the name as the table spells it."""
     entry = entry if isinstance(entry, dict) else {"riddle": entry}
-    marks = {field: entry[field] for field in ("victim", "level", "who") if field in entry}
+    marks = {field: entry[field] for field in ("victim", "arrested", "level", "who") if field in entry}
     if "places" in entry:
         marks["places"] = tuple(entry["places"])
     keep_off = list(entry.get("keep_off", ()))
@@ -459,6 +462,8 @@ def _field_problems(entry, owner):
                     problems.append(f": {code!r} is listed twice in places")
     if "victim" in entry and type(entry["victim"]) is not bool:      # not 0 or 1, which JSON tells apart
         problems.append(f": victim must be true or false, got {entry['victim']!r}")
+    if "arrested" in entry and type(entry["arrested"]) is not bool:
+        problems.append(f": arrested must be true or false, got {entry['arrested']!r}")
     if "level" in entry and entry["level"] not in LEVELS:
         problems.append(f": level must be easy, medium or hard, got {entry['level']!r}")
     if "keep_off" in entry:
