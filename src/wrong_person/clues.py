@@ -193,8 +193,9 @@ def prove(case):
     name the clue and whose own name it is. And with wording: each person a clue is about has a riddle, the riddles
     come in the order Case gives, every rule prints (wording.sentence), and so do the arrest (wording.arrest) and the
     victim's riddle, neither of which may hold the person's name, as no clue's riddle may. What build_board keeps to
-    about riddles is held again: the killer has no riddle, the victim's riddle is marked as one that may name a victim, no
-    name a riddle keeps off is on the board, and no one on the board is a near-twin of a person named by riddle.
+    about riddles is held again: the killer has no riddle, the victim's riddle is marked as one that may name a victim and
+    the arrested person's as one that may name the arrested person, no name a riddle keeps off is on the board, and no
+    one on the board is a near-twin of a person named by riddle.
 
     Parts of the wrong kind are refused as well: a case that is not a Case, a board that is not an engine.Board, rules
     that are not a tuple of engine.Rule, names that are not text, riddles that are not a tuple of (name,
@@ -301,6 +302,9 @@ def prove(case):
     # what build_board keeps to about riddles, held again here for a case made by any means
     if given[board.upper[victim]].victim is not True:
         raise ValueError(f"the victim's riddle, for {board.names[victim]!r}, is not marked as one that may name a victim")
+    if given[board.upper[decoy]].arrested is not True:
+        raise ValueError(f"the arrested person's riddle, for {board.names[decoy]!r}, is not marked as one that may name the "
+                         "arrested person")
     on_board = {builder._plain(name): name for name in board.names}
     for name, riddle in riddles:
         kept = riddle.keep_off

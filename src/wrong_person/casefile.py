@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 from . import clues, engine, wording
 
-FORMAT = 1
+FORMAT = 2          # 2 since a saved riddle holds its arrested mark (#63); a case saved in format 1 is refused
 KEYS = ("format", "shape", "names", "rules", "killer", "victim", "decoy", "riddles", "seed", "made_with", "tables")
 # The options make_case was given, the keys of made_with in this order
 OPTIONS = ("clues", "riddles", "shape", "place", "level", "include", "exclude", "killer", "killer_initial")
@@ -215,7 +215,8 @@ _OPTION_KINDS = {"clues": (_WHOLE, "a whole number"), "riddles": (_list_of(_WHOL
                  "killer": (_or_null(_TEXT), "a name or null"), "killer_initial": (_or_null(_TEXT), "a letter or null")}
 # What each mark of a saved riddle holds
 _MARK_KINDS = {"text": (_TEXT, "text"), "places": (_or_null(_NAMES), "a list of codes or null"), "victim": (_BOOL, "true or false"),
-               "level": (_TEXT, "text"), "keep_off": (_NAMES, "a list of names"), "who": (_or_null(_TEXT), "text or null")}
+               "arrested": (_BOOL, "true or false"), "level": (_TEXT, "text"), "keep_off": (_NAMES, "a list of names"),
+               "who": (_or_null(_TEXT), "text or null")}
 # What each part of a saved case holds, but format, made_with and tables, which are read on their own
 _PART_KINDS = (("shape", _list_of(_WHOLE, 4), "a list of four whole numbers"), ("names", _NAMES, "a list of names"),
                ("rules", _list_up_to(MOST_RULES), "a list of rules"), ("killer", _TEXT, "a name"), ("victim", _TEXT, "a name"),
@@ -236,8 +237,9 @@ def _riddle(pair):
     for mark in MARKS:
         _want(f"{what}: {mark}", marks[mark], *_MARK_KINDS[mark])
     places = marks["places"]
-    return name, wording.Riddle(marks["text"], None if places is None else tuple(places), marks["victim"], marks["level"],
-                                tuple(marks["keep_off"]), marks["who"])
+    return name, wording.Riddle(marks["text"], None if places is None else tuple(places), victim=marks["victim"],
+                                arrested=marks["arrested"], level=marks["level"], keep_off=tuple(marks["keep_off"]),
+                                who=marks["who"])
 
 
 def _read(text):

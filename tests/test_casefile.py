@@ -76,9 +76,10 @@ class SavedText(unittest.TestCase):
         return [saved_text(saved) for saved in self.made]
 
     def test_a_count_of_riddle_clues_other_than_one_is_told_in_the_plural(self):
-        # two riddle clues, inside DEFAULTS' 1 to 2. Seed 72 finds them in 17 walks; seed 0, used here until #56 marked 38
-        # riddles never the victim, took 1646, and this test is reached by nearly every mutant of the saved case
-        case = clues.make_case(shipped_table(), 72, riddles=(2, 2))
+        # two riddle clues, inside DEFAULTS' 1 to 2. Seed 98 finds them in 7 walks; seed 0, used here until #56 marked 38
+        # riddles never the victim, took 1646, and seed 72, used until #63 drew the arrested person only among riddles
+        # that may name them, now takes 110; this test is reached by nearly every mutant of the saved case
+        case = clues.make_case(shipped_table(), 98, riddles=(2, 2))
         data = json.loads(casefile.save(casefile.Saved(case, DEFAULTS, TABLES)))
         data["made_with"]["riddles"] = [7, 8]
         with self.assertRaises(ValueError) as refused:
@@ -110,7 +111,7 @@ class SavedText(unittest.TestCase):
             self.assertEqual(tuple(data["tables"]), casefile.TABLES)
             for name, riddle in data["riddles"]:
                 self.assertEqual(tuple(riddle), casefile.MARKS)
-            self.assertTrue(text.startswith('{\n "format": 1,\n "shape": [\n  '), text[:40])
+            self.assertTrue(text.startswith('{\n "format": 2,\n "shape": [\n  '), text[:40])
             self.assertTrue(text.endswith("\n}\n"), text[-10:])
             self.assertFalse(text.endswith("\n\n"))
             self.assertTrue(text.isascii())
@@ -119,14 +120,14 @@ class SavedText(unittest.TestCase):
                                          "made_with", "tables"))
         self.assertEqual(casefile.OPTIONS, ("clues", "riddles", "shape", "place", "level", "include", "exclude", "killer",
                                             "killer_initial"))
-        self.assertEqual((casefile.FORMAT, casefile.TABLES), (1, ("riddles", "names")))
-        self.assertEqual(casefile.MARKS, ("text", "places", "victim", "level", "keep_off", "who"))
+        self.assertEqual((casefile.FORMAT, casefile.TABLES), (2, ("riddles", "names")))
+        self.assertEqual(casefile.MARKS, ("text", "places", "victim", "arrested", "level", "keep_off", "who"))
         # every mark of a riddle is written, the ones left at their defaults too
         hand = json.loads(casefile.save(HAND))
         self.assertEqual(hand["riddles"][0], ["Amber", {"text": "the light between red and green", "places": None, "victim": True,
-                                                        "level": "easy", "keep_off": [], "who": None}])
+                                                        "arrested": True, "level": "easy", "keep_off": [], "who": None}])
         self.assertEqual(hand["riddles"][2][1], {"text": "the plant that decks the halls", "places": ["US", "GB"], "victim": True,
-                                                 "level": "medium", "keep_off": ["Ivy"], "who": "the shrub"})
+                                                 "arrested": True, "level": "medium", "keep_off": ["Ivy"], "who": "the shrub"})
         self.assertEqual(hand["made_with"], {"clues": 3, "riddles": [1, 1], "shape": [1, 2, 2, 3], "place": "US", "level": "medium",
                                              "include": ["Ruth"], "exclude": [], "killer": None, "killer_initial": "M"})
 
@@ -138,6 +139,23 @@ class SavedText(unittest.TestCase):
         self.assertIn('"the light between red and gr\\u00fcn"', text)
         self.assertEqual(casefile.load(text), accented)
         self.assertEqual(casefile.load(text.encode("ascii")), accented)
+
+    def test_a_riddle_marked_never_arrested_is_saved_with_its_mark_and_read_back(self):
+        # the victim's and a clue's riddle may be marked so; the mark is written as false, and read back as it was
+        marked = casefile.Saved(dataclasses.replace(HAND_CASE, riddles=(
+            ("Amber", wording.Riddle(AMBER.text, arrested=False)), ("Michael", MICHAEL),
+            ("Holly", dataclasses.replace(HOLLY, arrested=False, victim=False)))), HAND_MADE, TABLES)
+        text = casefile.save(marked)
+        data = json.loads(text)
+        self.assertEqual([(riddle["victim"], riddle["arrested"]) for _, riddle in data["riddles"]],
+                         [(True, False), (True, True), (False, False)])
+        self.assertEqual(casefile.load(text), marked)
+        # a saved arrested person's riddle marked so is refused by the proof, in its words
+        data["riddles"][1][1]["arrested"] = False
+        with self.assertRaises(ValueError) as refused:
+            casefile.load(json.dumps(data, indent=1))
+        self.assertEqual(str(refused.exception),
+                         "the arrested person's riddle, for 'Michael', is not marked as one that may name the arrested person")
 
 
 # Each way a saved text is refused: what is read, and the start of the message
@@ -198,8 +216,10 @@ REFUSED = [
     ("a key twice at the top", twice('\n "seed": 0,'), "a saved case holds each key once in each object, got 'seed' twice"),
     ("a key twice in a riddle", twice('\n    "level": "easy",'), "a saved case holds each key once in each object, got 'level' twice"),
     ("a key twice in made_with", twice('\n  "place": "US",'), "a saved case holds each key once in each object, got 'place' twice"),
-    ("format 0", change(set_to("format", 0)), "the case is saved in format 0, and only format 1 can be read"),
-    ("format 2", change(set_to("format", 2)), "the case is saved in format 2, and only format 1 can be read"),
+    ("format 0", change(set_to("format", 0)), "the case is saved in format 0, and only format 2 can be read"),
+    # format 1, from before a riddle held its arrested mark (#63), is refused, not read as if every riddle may arrest
+    ("format 1", change(set_to("format", 1)), "the case is saved in format 1, and only format 2 can be read"),
+    ("format 3", change(set_to("format", 3)), "the case is saved in format 3, and only format 2 can be read"),
     ("format as text", change(set_to("format", "1")), "format must be a whole number, got text"),
     ("format as true", change(set_to("format", True)), "format must be a whole number, got true or false"),
     ("format as 1.0", change(set_to("format", 1.0)), "format must be a whole number, got a number with a point"),
@@ -222,6 +242,8 @@ REFUSED = [
     ("a riddle's marks as text", change(set_to("riddles", 0, 1, "x")), "the riddle for 'Amber' must be an object, got text"),
     ("a riddle missing its text", change(drop("riddles", 0, 1, "text")), "the riddle for 'Amber' must hold 'text', and it does not"),
     ("a riddle missing a mark", change(drop("riddles", 2, 1, "who")), "the riddle for 'Holly' must hold 'who', and it does not"),
+    ("a riddle missing its arrested mark", change(drop("riddles", 1, 1, "arrested")),
+     "the riddle for 'Michael' must hold 'arrested', and it does not"),
     ("a riddle with an unknown mark", change(set_to("riddles", 1, 1, "colour", "red")),
      "the riddle for 'Michael' holds 'colour', which is not one of its parts"),
     ("a riddle's text as null", change(set_to("riddles", 0, 1, "text", None)), "the riddle for 'Amber': text must be text, got null"),
@@ -229,6 +251,12 @@ REFUSED = [
      "the riddle for 'Amber': places must be a list of codes or null, got text"),
     ("a riddle's victim mark as 1", change(set_to("riddles", 0, 1, "victim", 1)),
      "the riddle for 'Amber': victim must be true or false, got a whole number"),
+    ("a riddle's arrested mark as 1", change(set_to("riddles", 0, 1, "arrested", 1)),
+     "the riddle for 'Amber': arrested must be true or false, got a whole number"),
+    ("a riddle's arrested mark as null", change(set_to("riddles", 1, 1, "arrested", None)),
+     "the riddle for 'Michael': arrested must be true or false, got null"),
+    ("a riddle's arrested mark as text", change(set_to("riddles", 2, 1, "arrested", "false")),
+     "the riddle for 'Holly': arrested must be true or false, got text"),
     ("a riddle's level as null", change(set_to("riddles", 0, 1, "level", None)), "the riddle for 'Amber': level must be text, got null"),
     ("a riddle's kept-off names holding a number", change(set_to("riddles", 2, 1, "keep_off", [5])),
      "the riddle for 'Holly': keep_off must be a list of names, got a list holding a whole number"),
@@ -413,7 +441,7 @@ class Refusals(unittest.TestCase):
                 (raw('{"' + long + '": 1, "' + long + '": 2}'), f"a saved case holds each key once in each object, got {cut} twice"),
                 (change(set_to("riddles", 0, [long, "x"])), f"the riddle for {cut} must be an object, got text"),
                 (change(set_to("riddles", 0, 1, long, 1)), "the riddle for 'Amber' holds " + cut + ", which is not one of its parts"),
-                (change(set_to("format", big)), f"the case is saved in format {str(big)[:60]}..., and only format 1 can be read"),
+                (change(set_to("format", big)), f"the case is saved in format {str(big)[:60]}..., and only format 2 can be read"),
                 (change(set_to("made_with", "clues", big)), f"made_with says {str(big)[:60]}... clues, and the case holds 3"),
                 (change(set_to("made_with", "shape", [big] * 4)), f"made_with says the shape {repr([big] * 4)[:60]}..., and the board's"),
                 (change(set_to("made_with", "riddles", [big, big + 1])), f"the case holds 1 riddle clue, outside made_with's {str(big)[:60]}... to "

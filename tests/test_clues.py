@@ -405,7 +405,8 @@ class Proof(unittest.TestCase):
 
     def test_what_the_board_builder_keeps_to_about_riddles_is_checked_again(self):
         """A case made by hand is held to what build_board keeps to: the killer is never named by riddle, the victim's
-        riddle may name a victim, a riddle's kept-off names are off the board, and no one on it is a near-twin of a
+        riddle may name a victim, the arrested person's riddle may name the arrested person, a riddle's kept-off names
+        are off the board, and no one on it is a near-twin of a
         person named by riddle."""
         for maxwell in ("Maxwell", "maxwell"):
             for at in (0, 2):
@@ -422,6 +423,23 @@ class Proof(unittest.TestCase):
         # the arrested person's and a clue's riddle may be ones that may not name a victim
         for riddles in ((("Amber", AMBER), ("Michael", wording.Riddle(MICHAEL.text, victim=False)), ("Holly", HOLLY)),
                         (("Amber", AMBER), ("Michael", MICHAEL), ("Holly", wording.Riddle(HOLLY.text, victim=False)))):
+            case = changed(riddles=riddles)
+            self.assertIs(clues.prove(case), case)
+        for arrested in (wording.Riddle(MICHAEL.text, arrested=False), wording.Riddle(MICHAEL.text, arrested=1)):
+            self.refused(changed(riddles=(("Amber", AMBER), ("Michael", arrested), ("Holly", HOLLY))),
+                         "the arrested person's riddle, for 'Michael', is not marked as one that may name the arrested person")
+        # and so in a case of two riddles, the victim's and the arrested person's
+        two = clues.make_case(TINY_TABLE, 3, **TINY)
+        (victim, theirs), (decoy, chosen) = two.riddles
+        self.refused(dataclasses.replace(two, riddles=((victim, theirs), (decoy, dataclasses.replace(chosen, arrested=False)))),
+                     f"the arrested person's riddle, for {decoy!r}, is not marked as one that may name the arrested person")
+        # the victim's riddle is checked first
+        self.refused(changed(riddles=(("Amber", unmarked), ("Michael", wording.Riddle(MICHAEL.text, arrested=False)),
+                                      ("Holly", HOLLY))),
+                     "the victim's riddle, for 'Amber', is not marked as one that may name a victim")
+        # the victim's and a clue's riddle may be ones that may not name the arrested person
+        for riddles in ((("Amber", wording.Riddle(AMBER.text, arrested=False)), ("Michael", MICHAEL), ("Holly", HOLLY)),
+                        (("Amber", AMBER), ("Michael", MICHAEL), ("Holly", wording.Riddle(HOLLY.text, arrested=False)))):
             case = changed(riddles=riddles)
             self.assertIs(clues.prove(case), case)
         # a kept-off name on the board, in any letter case, on any person's riddle
@@ -588,9 +606,10 @@ class MakeCase(unittest.TestCase):
         self.assertTrue([name for name in self.case.board.names if name not in pool and name not in shipped_table()])
 
     def test_the_tries_go_on_to_the_last_walk_and_the_next_board(self):
-        # walks that fail as often as asked, then walk as before: seed 4 on this board finishes on its first walk (since #52
+        # walks that fail as often as asked, then walk as before: seed 3 on this board finishes on its first walk (since #52
         # left out the clues the killer's and the arrested person's own names decide, seed 1 needs more; seed 7, used
-        # here until #56 marked 38 riddles never the victim, no longer finishes on its first)
+        # here until #56 marked 38 riddles never the victim, no longer finishes on its first, nor seed 4, used until #63
+        # drew the arrested person only among riddles that may name them: it now takes 6)
         def failing(times):
             calls, real = [], clues._walk
 
@@ -598,19 +617,19 @@ class MakeCase(unittest.TestCase):
                 calls.append(None)
                 return None if len(calls) <= times else real(*args, **options)
             return walk
-        first = clues.make_case(shipped_table(), 4, shape=(1, 2, 6, 4))
+        first = clues.make_case(shipped_table(), 3, shape=(1, 2, 6, 4))
         with mock.patch.object(clues, "_walk", failing(clues.WALKS - 1)):
-            self.assertEqual(clues.make_case(shipped_table(), 4, shape=(1, 2, 6, 4)).board, first.board)     # the last walk
+            self.assertEqual(clues.make_case(shipped_table(), 3, shape=(1, 2, 6, 4)).board, first.board)     # the last walk
         with mock.patch.object(clues, "_walk", failing(clues.WALKS)):
-            second = clues.make_case(shipped_table(), 4, shape=(1, 2, 6, 4))                                 # the next board
+            second = clues.make_case(shipped_table(), 3, shape=(1, 2, 6, 4))                                 # the next board
         self.assertNotEqual(second.board, first.board)
         made = again(second)
         self.assertIs(clues.prove(made), made)
         with mock.patch.object(clues, "_walk", failing(clues.WALKS * (clues.BOARDS - 1))):
-            clues.make_case(shipped_table(), 4, shape=(1, 2, 6, 4))                                          # the last board
+            clues.make_case(shipped_table(), 3, shape=(1, 2, 6, 4))                                          # the last board
         with mock.patch.object(clues, "_walk", failing(clues.WALKS * clues.BOARDS)):
             with self.assertRaises(ValueError):
-                clues.make_case(shipped_table(), 4, shape=(1, 2, 6, 4))
+                clues.make_case(shipped_table(), 3, shape=(1, 2, 6, 4))
         self.assertEqual((clues.BOARDS, clues.WALKS), (30, 200))
 
     def test_wrong_input_is_refused(self):
@@ -688,7 +707,8 @@ class MakeCase(unittest.TestCase):
                 if len(calls) not in shorts:
                     return setup
                 raise ValueError(f"seed {seed}'s draw found only {len(calls) % 6} of the 6 people needed from the riddle "
-                                 "table for US at easy who can share a board; another seed may build one")
+                                 "table for US at easy who can share a board; the draw does not search, so another seed may "
+                                 "build one, or none may")
             return stand_in
         nothing = mock.patch.object(clues, "_walk", lambda *args, **options: None)
         for shorts, words in (((), "seed 2: no case was found on 30 boards with 200 walks on each"),
@@ -735,9 +755,10 @@ class MakeCase(unittest.TestCase):
             self.assertIs(clues.prove(made), made)
 
     def test_the_riddle_quota_is_met(self):
-        # at the defaults a case holds one riddle clue; asked for two, it holds two. Seeds that find two quickly: 53 walks
-        # in all, where seeds 1, 2 and 3, used until #56, took 1743
-        for seed in (14, 71, 72):
+        # at the defaults a case holds one riddle clue; asked for two, it holds two. Seeds that find two quickly: 25 walks
+        # in all, where seeds 1, 2 and 3, used until #56, took 1743, and seeds 14, 71 and 72, used until #63 drew the
+        # arrested person only among riddles that may name them, now take 550
+        for seed in (98, 100, 112):
             case = clues.make_case(shipped_table(), seed, riddles=(2, 2))
             self.assertEqual(sum(rule.match == "is" for rule in case.rules[:-1]), 2, seed)
             made = again(case)
@@ -774,6 +795,21 @@ class ByHand(unittest.TestCase):
         self.assertEqual(digest(case), TINY_0_DIGEST)
         made = again(case)
         self.assertIs(clues.prove(made), made)
+
+    def test_a_riddle_marked_never_arrested_may_name_the_victim_or_be_in_a_clue(self):
+        # every riddle but Hugo's is marked never the arrested person (#63), and Hugo's never the victim: Hugo is
+        # arrested in every case, and the victim and each person a clue is about have a riddle marked so
+        table = {name: [dataclasses.replace(riddle, arrested=name == "Hugo", victim=name != "Hugo")]
+                 for name, (riddle,) in TINY_TABLE.items()}
+        in_a_clue = 0
+        for seed in range(5):
+            case = clues.make_case(table, seed, **TINY)
+            self.assertEqual(case.decoy, "Hugo", seed)
+            self.assertEqual([chosen.arrested for _, chosen in case.riddles], [False, True] + [False] * (len(case.riddles) - 2))
+            in_a_clue += len(case.riddles) - 2
+            made = again(case)
+            self.assertIs(clues.prove(made), made)
+        self.assertGreater(in_a_clue, 0)
 
     def test_the_walks_by_hand_of_the_slower_tests(self):
         # the walks by hand of the tests above that first walk whole chapters, on their own
@@ -909,7 +945,8 @@ class Spied(unittest.TestCase):
                 if len(calls) not in shorts:
                     return small
                 raise ValueError(f"seed {seed}'s draw found only {len(calls) % 6} of the 6 people needed from the riddle "
-                                 "table for US at easy who can share a board; another seed may build one")
+                                 "table for US at easy who can share a board; the draw does not search, so another seed may "
+                                 "build one, or none may")
             return stand_in
         nothing = mock.patch.object(clues, "_walk", lambda *args, **options: None)
         no_rules = mock.patch.object(clues, "candidates", lambda *args: ())      # nothing to walk on, quickly

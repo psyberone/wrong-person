@@ -47,7 +47,9 @@ Early. What is here, and tested:
   victim and the person the police arrest. A riddle can be marked as one that
   never names the victim, and the starter table marks every riddle for someone
   under 21 or a child, an animal, a story of self-harm, a famous or public
-  death, or a death in the last year;
+  death, or a death in the last year. A riddle can also be marked as one that
+  never names the person the police arrest, and the starter table marks two,
+  as the owner ruled;
 - the generator, which composes a case from a starting number: it picks the
   clues, then proves the case with the rule engine and the wording before it
   hands it over. The same number gives the same case on every Python the
