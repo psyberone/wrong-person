@@ -8,7 +8,6 @@ import json
 import os
 import string
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -510,17 +509,35 @@ class BuildBoard(unittest.TestCase):
                          ["Ray Ola Quy Tom Pam", "Sue Quy Pam Ola Ray", "Quy Tom Sue Pam Ola", "Tom Ray Pam Sue Quy",
                           "Ray Quy Tom Sue Ola", "Ola Pam Sue Ray Tom", "Quy Ola Ray Sue Tom", "Tom Quy Ola Pam Ray"])
 
-    def test_a_large_table_of_people_who_clash_with_the_victim_is_refused_quickly(self):
-        # Zed alone may be the victim, and each of 17000 others may be arrested but keeps Zed off the board: the draw
-        # passes over every one of them, once each, and the time it takes grows with the table, not with its square
-        names = ["A" + "".join(letters) for letters in itertools.product(string.ascii_lowercase, repeat=3)][:17000]
-        table = {"Zed": [riddle("the one at the end")]}
-        table.update({name: [riddle(f"number {at}", victim=False, keep_off=("Zed",))] for at, name in enumerate(names)})
-        start = time.perf_counter()
+    def test_the_draw_of_the_arrested_person_does_work_in_step_with_the_table(self):
+        # Zed alone may be the victim, and each of the others may be arrested but keeps Zed off the board: the draw
+        # passes over every one of them. Their riddles count each time a field of theirs is read. Four times the
+        # people make about four times the reads; looking through the people left again on each pass would make
+        # about sixteen times. Reads are counted, not time, so a slow or busy machine cannot fail the test
+        class Counted(wording.Riddle):
+            reads = 0
+
+            def __getattribute__(self, field):
+                if field in FIELDS:
+                    Counted.reads += 1
+                return super().__getattribute__(field)
+
+        FIELDS = {"text", "places", "victim", "arrested", "level", "keep_off", "who"}
+        names = ["A" + "".join(letters) for letters in itertools.product(string.ascii_lowercase, repeat=3)]
         short = ("seed 1's draw found only 1 of the 6 people needed from the riddle table for US at easy who can share a "
                  "board; the draw does not search, so another seed may build one, or none may")
-        self.assertEqual(self.refused(short, table, 1), short)
-        self.assertLess(time.perf_counter() - start, 5)
+
+        def reads(count):
+            table = {"Zed": [riddle("the one at the end")]}
+            table.update({name: [Counted(f"number {at}", victim=False, keep_off=("Zed",))]
+                          for at, name in enumerate(names[:count])})
+            Counted.reads = 0
+            self.assertEqual(self.refused(short, table, 1), short)
+            return Counted.reads
+
+        small, large = reads(1000), reads(4000)
+        self.assertGreater(small, 1000)         # every one of them is read
+        self.assertLess(large, 5 * small, (small, large))
 
 
 # The riddles of the shipped table that may never name the victim (#56), written out here and not read from the table,

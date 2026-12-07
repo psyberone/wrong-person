@@ -3529,7 +3529,7 @@ FAULTS = [
      [(C, "    if given[board.upper[decoy]].arrested is not True:\n",
           "    if given[board.upper[decoy]].arrested is not True and len(case.riddles) > 2:\n")]),
     ("E1004 [u16r] the list of people who may be arrested is made again for each person passed over",
-     BB + "test_a_large_table_of_people_who_clash_with_the_victim_is_refused_quickly",
+     BB + "test_the_draw_of_the_arrested_person_does_work_in_step_with_the_table",
      [(B, "        passed.add(at)\n",
           "        passed.add(at)\n"
           "        open_ = [at for at in open_ if any(riddle.arrested for riddle in people[at][1])]\n")]),
