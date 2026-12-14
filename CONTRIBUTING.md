@@ -116,6 +116,16 @@ a wheel that builds and then lacks its data file. Its last two lines run the
 command the wheel installs: they make case 1 into a new file and check it,
 which proves it and builds it again.
 
+The same checks also have `make` words, the ones every Beamish Society
+repository uses. `make setup` makes `.venv` and installs the pinned tools into
+it. `make test`, `make coverage`, `make mutation` and `make package` each run
+the block above of that name, and `make faults` runs the planted faults as
+given above, without `--no-skips`.
+`make check` runs `lint`, `test`, `coverage`, `package` and `faults`. It leaves
+out `mutation`, which takes about twelve minutes, and `private-words`, which
+runs only on GitHub, where its secret is. `make lint` passes, as there is no
+linter yet. `make help` lists the words.
+
 If you change `.github/workflows/checks.yml`, run
 [`actionlint`](https://github.com/rhysd/actionlint) on it by hand as well. It is
 not one of the checks.
